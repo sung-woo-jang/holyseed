@@ -32,6 +32,29 @@ function todayMonth(): string {
 const pad = (n: number) => String(n).padStart(2, '0');
 const WEEKDAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
 
+type SortKey = 'dateDesc' | 'dateAsc' | 'amtDesc' | 'amtAsc' | 'category';
+
+const SORT_OPTIONS: { key: SortKey; section: string; label: string; desc: string; short: string }[] = [
+  { key: 'dateDesc', section: '날짜', label: '최신순', desc: '날짜별로 묶어서 보여줘요 (기본)', short: '최신순' },
+  { key: 'dateAsc', section: '날짜', label: '오래된순', desc: '1일부터 위로', short: '오래된순' },
+  { key: 'amtDesc', section: '금액', label: '큰 금액순', desc: '날짜 묶음 없이 금액 큰 것부터', short: '금액 큰순' },
+  { key: 'amtAsc', section: '금액', label: '작은 금액순', desc: '날짜 묶음 없이 금액 작은 것부터', short: '금액 작은순' },
+  { key: 'category', section: '묶음', label: '카테고리별', desc: '카테고리로 묶고 합계 큰 순', short: '카테고리별' },
+];
+
+/** 리스트 보기의 한 묶음 — 날짜별/카테고리별 묶음이거나, 금액순일 때의 통짜 한 묶음 */
+interface TxGroup {
+  key: string;
+  label: string;
+  right?: string;
+  dotColor?: string;
+  txs: HouseholdTransaction[];
+  /** 날짜 묶음이 아니면 각 줄에 날짜를 같이 보여준다 */
+  showDate: boolean;
+  /** 금액순일 때 줄 앞에 순번 표시 */
+  ranked: boolean;
+}
+
 type DayItem = { kind: 'tx'; id: string; title: string; amount: number; type: 'INCOME' | 'EXPENSE'; category: string; categoryId: number | null; sub?: string };
 
 type Props = NativeStackScreenProps<BookStackParamList, 'BookHome'>;
@@ -49,6 +72,8 @@ export default function BookScreen({ navigation, route }: Props) {
   const [catFilter, setCatFilter] = useState<Set<string>>(new Set());
   const [costFilter, setCostFilter] = useState<Set<CostType>>(new Set());
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [sortKey, setSortKey] = useState<SortKey>('dateDesc');
+  const [sortSheetOpen, setSortSheetOpen] = useState(false);
   const [recOpen, setRecOpen] = useState(false);
 
   const [actionTx, setActionTx] = useState<HouseholdTransaction | null>(null);
@@ -199,15 +224,60 @@ export default function BookScreen({ navigation, route }: Props) {
     return [...sums.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   }, [filteredTx, catBreakdownDrilled, data.categories]);
 
-  const groupedTx = useMemo(() => {
+  const txGroups = useMemo<TxGroup[]>(() => {
+    if (sortKey === 'amtDesc' || sortKey === 'amtAsc') {
+      if (filteredTx.length === 0) return [];
+      // 금액이 같으면 최근 날짜가 먼저
+      const sorted = [...filteredTx].sort((a, b) => (sortKey === 'amtDesc' ? b.amount - a.amount : a.amount - b.amount) || b.date.localeCompare(a.date));
+      return [{ key: 'amount', label: `${sorted.length}건 · ${sortKey === 'amtDesc' ? '큰 금액부터' : '작은 금액부터'}`, txs: sorted, showDate: true, ranked: true }];
+    }
+
+    if (sortKey === 'category') {
+      const map = new Map<string, HouseholdTransaction[]>();
+      for (const t of filteredTx) {
+        const name = rootCategoryName(t);
+        const arr = map.get(name) ?? [];
+        arr.push(t);
+        map.set(name, arr);
+      }
+      const total = (txs: HouseholdTransaction[]) => txs.reduce((s, t) => s + t.amount, 0);
+      return [...map.entries()]
+        .sort((a, b) => total(b[1]) - total(a[1]))
+        .map(([name, txs]) => {
+          const net = txs.reduce((s, t) => s + (t.type === 'INCOME' ? t.amount : -t.amount), 0);
+          return {
+            key: `cat-${name}`,
+            label: `${name} · ${txs.length}건`,
+            right: `${net >= 0 ? '+' : '-'}${krw(Math.abs(net))}`,
+            dotColor: catVisual(name).color,
+            txs: [...txs].sort((a, b) => b.date.localeCompare(a.date)),
+            showDate: true,
+            ranked: false,
+          };
+        });
+    }
+
     const map = new Map<string, HouseholdTransaction[]>();
     for (const t of filteredTx) {
       const arr = map.get(t.date) ?? [];
       arr.push(t);
       map.set(t.date, arr);
     }
-    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
-  }, [filteredTx]);
+    return [...map.entries()]
+      .sort((a, b) => (sortKey === 'dateAsc' ? a[0].localeCompare(b[0]) : b[0].localeCompare(a[0])))
+      .map(([date, txs]) => {
+        const dayExp = txs.filter((t) => t.type === 'EXPENSE').reduce((s, t) => s + t.amount, 0);
+        return {
+          key: date,
+          label: `${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`,
+          right: dayExp > 0 ? `-${krw(dayExp)}` : undefined,
+          txs,
+          showDate: false,
+          ranked: false,
+        };
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredTx, sortKey, data.categories]);
 
   const calLogs: CalLog[] = useMemo(
     () => filteredTx.map((t) => ({ id: `t${t.id}`, date: t.date, colorLabel: resolveCategoryVisual(t.categoryId, t.category, data.categories).color, settled: true })),
@@ -283,22 +353,33 @@ export default function BookScreen({ navigation, route }: Props) {
 
   const selectedLabel = selectedDate ? `${Number(selectedDate.slice(5, 7))}월 ${Number(selectedDate.slice(8, 10))}일` : '';
 
-  function renderTxRow(tx: HouseholdTransaction, i: number, total: number) {
+  function renderTxRow(tx: HouseholdTransaction, i: number, total: number, opts?: { showDate?: boolean; rank?: number }) {
     const isInc = tx.type === 'INCOME';
     const visual = resolveCategoryVisual(tx.categoryId, tx.category, data.categories);
     const canEdit = !isViewer;
+    const sub = opts?.showDate ? `${Number(tx.date.slice(5, 7))}월 ${Number(tx.date.slice(8, 10))}일 · ${tx.category}` : tx.category;
+    const icon = (
+      <View style={[styles.itemIcon, { backgroundColor: theme.bg }]}>
+        <CategoryIcon icon={visual.icon} size={18} />
+      </View>
+    );
     return (
       <View key={tx.id}>
         <ListRow
           left={
-            <View style={[styles.itemIcon, { backgroundColor: theme.bg }]}>
-              <CategoryIcon icon={visual.icon} size={18} />
-            </View>
+            opts?.rank != null ? (
+              <View style={styles.rankLeft}>
+                <Text style={[styles.rankNum, { color: theme.textMuted }]}>{opts.rank}</Text>
+                {icon}
+              </View>
+            ) : (
+              icon
+            )
           }
           contents={
             <View>
               <Text style={{ color: theme.text, fontSize: 14, fontWeight: '600' }}>{tx.title}</Text>
-              <Text style={{ color: theme.textMuted, fontSize: 11 }}>{tx.category}</Text>
+              <Text style={{ color: theme.textMuted, fontSize: 11 }}>{sub}</Text>
             </View>
           }
           right={
@@ -518,6 +599,15 @@ export default function BookScreen({ navigation, route }: Props) {
                 <Pressable onPress={() => setFilterSheetOpen(true)} style={[styles.filterIconBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
                   <Text style={{ fontSize: 15, color: theme.textMuted }}>☰</Text>
                 </Pressable>
+                <Pressable
+                  onPress={() => setSortSheetOpen(true)}
+                  style={[styles.sortBtn, { backgroundColor: sortKey === 'dateDesc' ? theme.card : theme.brandSoft, borderColor: sortKey === 'dateDesc' ? theme.border : theme.brand }]}
+                >
+                  <Text style={{ fontSize: 13, color: sortKey === 'dateDesc' ? theme.textMuted : theme.brand }}>↕</Text>
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: sortKey === 'dateDesc' ? theme.text : theme.brand }}>
+                    {SORT_OPTIONS.find((o) => o.key === sortKey)!.short}
+                  </Text>
+                </Pressable>
                 {typeFilter !== 'all' && (
                   <Pressable onPress={() => handleTypeFilter('all')} style={[styles.tag, { backgroundColor: theme.brandSoft }]}>
                     <Text style={[styles.tagText, { color: theme.brand }]}>{typeFilter === 'INCOME' ? '수입' : '지출'}</Text>
@@ -578,7 +668,7 @@ export default function BookScreen({ navigation, route }: Props) {
             <View style={styles.sectionPad}>
               {monthTx.length === 0 ? (
                 <EmptyState compact iconCode={TE.ledger} title="이 달 거래가 없어요" desc={isViewer ? undefined : '위 버튼으로 추가해보세요'} />
-              ) : groupedTx.length === 0 ? (
+              ) : txGroups.length === 0 ? (
                 <View style={{ alignItems: 'center' }}>
                   <EmptyState compact iconCode={TE.ledger} title="조건에 맞는 거래가 없어요" />
                   <Pressable onPress={resetFilters} style={[styles.resetBtn, { borderColor: theme.brand }]}>
@@ -586,20 +676,20 @@ export default function BookScreen({ navigation, route }: Props) {
                   </Pressable>
                 </View>
               ) : (
-                groupedTx.map(([date, txs]) => {
-                  const dayExp = txs.filter((t) => t.type === 'EXPENSE').reduce((s, t) => s + t.amount, 0);
-                  return (
-                    <View key={date} style={{ marginBottom: 12 }}>
-                      <View style={styles.dayHeader}>
-                        <Text style={{ color: theme.textMuted, fontSize: 12, fontWeight: '700' }}>
-                          {Number(date.slice(5, 7))}월 {Number(date.slice(8, 10))}일
-                        </Text>
-                        {dayExp > 0 && <Text style={{ color: theme.textMuted, fontSize: 12 }}>-{krw(dayExp)}</Text>}
+                txGroups.map((g) => (
+                  <View key={g.key} style={{ marginBottom: 12 }}>
+                    <View style={styles.dayHeader}>
+                      <View style={styles.groupLabelRow}>
+                        {g.dotColor && <View style={[styles.chipDot, { backgroundColor: g.dotColor }]} />}
+                        <Text style={{ color: theme.textMuted, fontSize: 12, fontWeight: '700' }}>{g.label}</Text>
                       </View>
-                      <View style={[styles.dayCard, { backgroundColor: theme.card, borderColor: theme.border }]}>{txs.map((t, i) => renderTxRow(t, i, txs.length))}</View>
+                      {g.right && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{g.right}</Text>}
                     </View>
-                  );
-                })
+                    <View style={[styles.dayCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                      {g.txs.map((t, i) => renderTxRow(t, i, g.txs.length, { showDate: g.showDate, rank: g.ranked ? i + 1 : undefined }))}
+                    </View>
+                  </View>
+                ))
               )}
             </View>
           </>
@@ -668,6 +758,33 @@ export default function BookScreen({ navigation, route }: Props) {
         }}
         onSaved={(mode) => setToast(mode === 'edit' ? '정기 항목을 수정했어요' : '정기 항목을 저장했어요')}
       />
+
+      <PickerOverlay visible={sortSheetOpen} title="정렬" onClose={() => setSortSheetOpen(false)}>
+        <Text style={[styles.sortHint, { color: theme.textMuted }]}>{hasActiveFilter ? '걸어 둔 필터 안에서 정렬돼요' : '필터와 함께 적용돼요'}</Text>
+        {SORT_OPTIONS.map((o, i) => {
+          const active = sortKey === o.key;
+          return (
+            <View key={o.key}>
+              {(i === 0 || SORT_OPTIONS[i - 1]!.section !== o.section) && <Text style={[styles.filterSectionLabel, styles.sortSection, { color: theme.textMuted }]}>{o.section}</Text>}
+              <Pressable
+                onPress={() => {
+                  setSortKey(o.key);
+                  setSortSheetOpen(false);
+                }}
+                style={styles.sortOption}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: active ? theme.brand : theme.text, fontSize: 14, fontWeight: '600' }}>{o.label}</Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>{o.desc}</Text>
+                </View>
+                <View style={[styles.radio, { borderColor: active ? theme.brand : theme.border }]}>
+                  {active && <View style={[styles.radioDot, { backgroundColor: theme.brand }]} />}
+                </View>
+              </Pressable>
+            </View>
+          );
+        })}
+      </PickerOverlay>
 
       <PickerOverlay visible={filterSheetOpen} title="필터" onClose={() => setFilterSheetOpen(false)}>
         <View style={styles.filterSection}>
@@ -806,6 +923,15 @@ const styles = StyleSheet.create({
   tagText: { fontSize: 11.5, fontWeight: '700' },
   tagX: { width: 16, height: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   filterIconBtn: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  sortBtn: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1 },
+  sortHint: { fontSize: 12, paddingHorizontal: 20, textAlign: 'center' },
+  sortSection: { paddingHorizontal: 20, marginTop: 14, marginBottom: 4 },
+  sortOption: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 12 },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  radioDot: { width: 10, height: 10, borderRadius: 5 },
+  groupLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  rankLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  rankNum: { width: 16, textAlign: 'center', fontSize: 11, fontWeight: '800' },
   filterSection: { paddingHorizontal: 20, paddingBottom: 18 },
   filterSectionLabel: { fontSize: 11.5, fontWeight: '800', marginBottom: 10 },
   costToggle: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 10, borderWidth: 1.5 },

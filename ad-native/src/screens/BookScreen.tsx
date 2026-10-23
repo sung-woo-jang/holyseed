@@ -24,7 +24,7 @@ import ActionSheet from '../components/common/ActionSheet';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import AppToast from '../components/common/AppToast';
 import { useToggleRecurring, useDeleteRecurring, useDeleteTx } from '../queries/mutations';
-import { todayLocal } from '../lib/date';
+import { todayLocal, toLocalDateString } from '../lib/date';
 
 function todayMonth(): string {
   return todayLocal().slice(0, 7);
@@ -32,15 +32,25 @@ function todayMonth(): string {
 const pad = (n: number) => String(n).padStart(2, '0');
 const WEEKDAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
 
-type SortKey = 'dateDesc' | 'dateAsc' | 'amtDesc' | 'amtAsc' | 'category';
+type SortKey = 'dateDesc' | 'dateAsc' | 'createdDesc' | 'createdAsc' | 'amtDesc' | 'amtAsc' | 'category';
 
 const SORT_OPTIONS: { key: SortKey; section: string; label: string; desc: string; short: string }[] = [
   { key: 'dateDesc', section: '날짜', label: '최신순', desc: '날짜별로 묶어서 보여줘요 (기본)', short: '최신순' },
   { key: 'dateAsc', section: '날짜', label: '오래된순', desc: '1일부터 위로', short: '오래된순' },
+  { key: 'createdDesc', section: '등록', label: '최근 등록순', desc: '입력한 날짜별로 묶어요. 늦게 입력한 거래 찾을 때', short: '최근 등록순' },
+  { key: 'createdAsc', section: '등록', label: '오래된 등록순', desc: '먼저 입력한 거래부터', short: '오래된 등록순' },
   { key: 'amtDesc', section: '금액', label: '큰 금액순', desc: '날짜 묶음 없이 금액 큰 것부터', short: '금액 큰순' },
   { key: 'amtAsc', section: '금액', label: '작은 금액순', desc: '날짜 묶음 없이 금액 작은 것부터', short: '금액 작은순' },
   { key: 'category', section: '묶음', label: '카테고리별', desc: '카테고리로 묶고 합계 큰 순', short: '카테고리별' },
 ];
+
+/** 거래가 등록된 날(로컬 YYYY-MM-DD) — 등록 시각이 없으면 거래일로 대신한다 */
+function createdDayOf(t: HouseholdTransaction): string {
+  if (!t.createdAt) return t.date;
+  const d = new Date(t.createdAt);
+  return Number.isNaN(d.getTime()) ? t.date : toLocalDateString(d);
+}
+const createdAtMs = (t: HouseholdTransaction) => (t.createdAt ? new Date(t.createdAt).getTime() || 0 : 0);
 
 /** 리스트 보기의 한 묶음 — 날짜별/카테고리별 묶음이거나, 금액순일 때의 통짜 한 묶음 */
 interface TxGroup {
@@ -257,6 +267,28 @@ export default function BookScreen({ navigation, route }: Props) {
         });
     }
 
+    if (sortKey === 'createdDesc' || sortKey === 'createdAsc') {
+      const desc = sortKey === 'createdDesc';
+      const byDay = new Map<string, HouseholdTransaction[]>();
+      for (const t of filteredTx) {
+        const day = createdDayOf(t);
+        const arr = byDay.get(day) ?? [];
+        arr.push(t);
+        byDay.set(day, arr);
+      }
+      return [...byDay.entries()]
+        .sort((a, b) => (desc ? b[0].localeCompare(a[0]) : a[0].localeCompare(b[0])))
+        .map(([day, txs]) => ({
+          key: `created-${day}`,
+          label: `${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 등록`,
+          right: `${txs.length}건`,
+          // 같은 날 등록한 것끼리는 입력한 시각 순
+          txs: [...txs].sort((a, b) => (desc ? createdAtMs(b) - createdAtMs(a) : createdAtMs(a) - createdAtMs(b))),
+          showDate: true,
+          ranked: false,
+        }));
+    }
+
     const map = new Map<string, HouseholdTransaction[]>();
     for (const t of filteredTx) {
       const arr = map.get(t.date) ?? [];
@@ -353,11 +385,11 @@ export default function BookScreen({ navigation, route }: Props) {
 
   const selectedLabel = selectedDate ? `${Number(selectedDate.slice(5, 7))}월 ${Number(selectedDate.slice(8, 10))}일` : '';
 
-  function renderTxRow(tx: HouseholdTransaction, i: number, total: number, opts?: { showDate?: boolean; rank?: number }) {
+  function renderTxRow(tx: HouseholdTransaction, i: number, total: number, opts?: { showDate?: boolean; rank?: number; dateSuffix?: string }) {
     const isInc = tx.type === 'INCOME';
     const visual = resolveCategoryVisual(tx.categoryId, tx.category, data.categories);
     const canEdit = !isViewer;
-    const sub = opts?.showDate ? `${Number(tx.date.slice(5, 7))}월 ${Number(tx.date.slice(8, 10))}일 · ${tx.category}` : tx.category;
+    const sub = opts?.showDate ? `${Number(tx.date.slice(5, 7))}월 ${Number(tx.date.slice(8, 10))}일${opts.dateSuffix ?? ''} · ${tx.category}` : tx.category;
     const icon = (
       <View style={[styles.itemIcon, { backgroundColor: theme.bg }]}>
         <CategoryIcon icon={visual.icon} size={18} />
@@ -686,7 +718,7 @@ export default function BookScreen({ navigation, route }: Props) {
                       {g.right && <Text style={{ color: theme.textMuted, fontSize: 12 }}>{g.right}</Text>}
                     </View>
                     <View style={[styles.dayCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                      {g.txs.map((t, i) => renderTxRow(t, i, g.txs.length, { showDate: g.showDate, rank: g.ranked ? i + 1 : undefined }))}
+                      {g.txs.map((t, i) => renderTxRow(t, i, g.txs.length, { showDate: g.showDate, rank: g.ranked ? i + 1 : undefined, dateSuffix: sortKey === 'createdDesc' || sortKey === 'createdAsc' ? ' 거래' : undefined }))}
                     </View>
                   </View>
                 ))

@@ -138,7 +138,9 @@ export default function LaofusHomeScreen({ navigation }: Props) {
 
   const engine = status?.engine;
   const live = engine?.mode === 'live';
-  const next = engine?.nextRuns?.[0] ?? null;
+  // 사이클이 종료돼 있으면 엔진은 매일 돌아도 주문을 내지 않는다 — 다음 실행·스케줄러 상태를 보여주면 오해하기 쉽다
+  const cycleEnded = status?.state?.cycleDone === true;
+  const next = cycleEnded ? null : engine?.nextRuns?.[0] ?? null;
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -167,13 +169,20 @@ export default function LaofusHomeScreen({ navigation }: Props) {
 
       {engine && (
         <View style={[styles.engineBar, { backgroundColor: theme.card, borderColor: theme.border }]}>
-          <View style={styles.engineRow}>
-            <View style={[styles.dot, { backgroundColor: engine.schedulerEnabled ? theme.brand : theme.danger }]} />
-            <Text style={{ color: theme.text, fontSize: 12.5 }}>스케줄러 {engine.schedulerEnabled ? '활성' : '비활성'}</Text>
-            <View style={[styles.liveBadge, { backgroundColor: live ? theme.danger : theme.bg }]}>
-              <Text style={{ color: live ? '#fff' : theme.text, fontSize: 11, fontWeight: '700' }}>{live ? 'LIVE' : 'DRY-RUN'}</Text>
+          {cycleEnded ? (
+            <View style={styles.engineRow}>
+              <View style={[styles.dot, { backgroundColor: theme.textMuted }]} />
+              <Text style={{ color: theme.text, fontSize: 12.5 }}>사이클 종료 · 주문 없음</Text>
             </View>
-          </View>
+          ) : (
+            <View style={styles.engineRow}>
+              <View style={[styles.dot, { backgroundColor: engine.schedulerEnabled ? theme.brand : theme.danger }]} />
+              <Text style={{ color: theme.text, fontSize: 12.5 }}>스케줄러 {engine.schedulerEnabled ? '활성' : '비활성'}</Text>
+              <View style={[styles.liveBadge, { backgroundColor: live ? theme.danger : theme.bg }]}>
+                <Text style={{ color: live ? '#fff' : theme.text, fontSize: 11, fontWeight: '700' }}>{live ? 'LIVE' : 'DRY-RUN'}</Text>
+              </View>
+            </View>
+          )}
           {next && (
             <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 6 }}>
               다음 실행 {kst(next.at)}

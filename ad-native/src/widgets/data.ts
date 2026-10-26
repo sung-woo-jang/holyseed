@@ -343,7 +343,8 @@ export async function fetchLaofusData(): Promise<LaofusWidgetData> {
     .reverse()
     .map((x) => ({ date: kstMd(x.date), side: x.side, kind: x.kind, price: Number(x.price), quantity: Number(x.quantity) }));
 
-  const next = status?.engine.nextRuns?.[0] ?? null;
+  // 사이클이 종료돼 있으면 엔진이 돌아도 주문을 내지 않으므로 다음 실행을 표시하지 않는다
+  const next = status?.state?.cycleDone ? null : status?.engine.nextRuns?.[0] ?? null;
   const orders = [...soxl.orders]
     .sort((a, b) => Math.abs(a.distancePct ?? Infinity) - Math.abs(b.distancePct ?? Infinity))
     .map((o) => ({ side: o.side, type: o.type, price: o.price, quantity: o.quantity, distancePct: o.distancePct, alert: o.alert }));

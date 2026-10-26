@@ -42,6 +42,7 @@
     "laofus:seed": "ts-node -r tsconfig-paths/register src/projects/laofus/scripts/seed.ts",
     "laofus:seed-ledger": "ts-node -r tsconfig-paths/register src/projects/laofus/scripts/seed-ledger.ts",
     "laofus:new-cycle": "ts-node -r tsconfig-paths/register src/projects/laofus/scripts/start-new-cycle.ts",
+    "laofus:end-cycle": "ts-node -r tsconfig-paths/register src/projects/laofus/scripts/end-cycle.ts",
     "laofus:cancel-order": "ts-node -r tsconfig-paths/register src/projects/laofus/scripts/cancel-pending-order.ts"
   },
   "dependencies": {

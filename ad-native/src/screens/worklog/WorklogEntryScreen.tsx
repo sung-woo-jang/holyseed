@@ -300,9 +300,10 @@ export default function WorklogEntryScreen({ navigation, route }: Props) {
       setStartTime((cur) => fill('start', cur, opt?.defaultStartTime ?? '', last.startTime ?? ''));
       setEndTime((cur) => fill('end', cur, opt?.defaultEndTime ?? '', last.endTime ?? ''));
       setBreakHours((cur) => fill('break', cur, opt?.defaultBreakHours != null ? String(opt.defaultBreakHours) : '', String(last.breakHours ?? '')));
-      setDailyWage((cur) =>
-        fill('wage', cur, opt?.defaultDailyWage != null ? formatMoneyInput(String(opt.defaultDailyWage)) : '', last.dailyWage ? formatMoneyInput(String(last.dailyWage)) : ''),
-      );
+      // 분류에 기본 일급여를 정해 둔 경우엔 지난 기록(예: 인상 전 금액)으로 덮어쓰지 않는다
+      if (opt?.defaultDailyWage == null) {
+        setDailyWage((cur) => fill('wage', cur, '', last.dailyWage ? formatMoneyInput(String(last.dailyWage)) : ''));
+      }
       setAddress((cur) => fill('address', cur, opt?.defaultAddress ?? '', last.address ?? ''));
       setJobs((cur) => (cur.length > 0 ? cur : last.jobs ?? []));
       setToast(`${name}의 최근 기록(${Number(last.workDate.slice(5, 7))}/${Number(last.workDate.slice(8, 10))}) 값을 채웠어요`);

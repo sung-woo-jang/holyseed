@@ -41,7 +41,7 @@ module.exports = {
         // 이제 전부 걷어냄 — LAOFUS_SELL_MONITOR*/LAOFUS_RUN_CRON*/LAOFUS_WINDOW* 전부 미사용)
         // VR(TQQQ 밸류 리밸런싱) — laofus와 같은 토스 계좌/API 앱을 쓰므로 토큰 경합을 피하려고
         // 같은 프로세스(이 laofus-backend 앱)에서 함께 돈다. 절대 별도 pm2 앱으로 분리하지 말 것.
-        VR_LIVE: 'false', // 2026-11-02 계좌 현금 인출로 VR 일시중단(dry-run) — 재개 시 'true'로 되돌리고 delete+start
+        VR_LIVE: 'true',
         VR_SCHEDULER: 'true',
         VR_RUN_CRON: '*/5 * * * *', // 5분 틱: ①체결 회수 ②예약주문 계단 보충(트레이딩 데이 09:00~다음날 08:50) ③안전장치
         VR_LADDER_STEPS: '3', // 매수·매도 각각 걸어둘 예약 단계 수 (1주씩 지정가 DAY)

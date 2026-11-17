@@ -7,6 +7,7 @@ import LaofusSystemScreen from '../screens/laofus/LaofusSystemScreen';
 import LaofusCyclesScreen from '../screens/laofus/LaofusCyclesScreen';
 import LaofusCycleDetailScreen from '../screens/laofus/LaofusCycleDetailScreen';
 import LaofusTradeDetailScreen from '../screens/laofus/LaofusTradeDetailScreen';
+import LaofusAvgTableScreen from '../screens/laofus/LaofusAvgTableScreen';
 import VrOverviewScreen from '../screens/vr/VrOverviewScreen';
 import VrFillsScreen from '../screens/vr/VrFillsScreen';
 import VrLadderScreen from '../screens/vr/VrLadderScreen';
@@ -24,6 +25,7 @@ export type StrategyStackParamList = {
   LaofusCycleDetail: { cycleNo: number };
   LaofusTradeDetail: { cycleNo: number; tradeId: number };
   LaofusSystem: undefined;
+  LaofusAvgTable: undefined;
   VrOverview: undefined;
   VrFills: undefined;
   VrLadder: undefined;
@@ -61,6 +63,7 @@ function StrategyHeader(props: NativeStackHeaderProps) {
   if (route.name === 'LaofusCycleDetail') return <BackHeader navigation={navigation} title="사이클 상세" />;
   if (route.name === 'VrCycleDetail') return <BackHeader navigation={navigation} title="VR 사이클 상세" />;
   if (route.name === 'LaofusTradeDetail') return <BackHeader navigation={navigation} title="체결 상세" />;
+  if (route.name === 'LaofusAvgTable') return <BackHeader navigation={navigation} title="추가매수 평단표" />;
 
   function switchTo(next: Strategy) {
     if (next === strategy) return;
@@ -108,6 +111,7 @@ export default function StrategyStack() {
       <Stack.Screen name="LaofusCycleDetail" component={LaofusCycleDetailScreen} />
       <Stack.Screen name="LaofusTradeDetail" component={LaofusTradeDetailScreen} />
       <Stack.Screen name="LaofusSystem" component={LaofusSystemScreen} />
+      <Stack.Screen name="LaofusAvgTable" component={LaofusAvgTableScreen} />
       <Stack.Screen name="VrOverview" component={VrOverviewScreen} />
       <Stack.Screen name="VrFills" component={VrFillsScreen} />
       <Stack.Screen name="VrLadder" component={VrLadderScreen} />

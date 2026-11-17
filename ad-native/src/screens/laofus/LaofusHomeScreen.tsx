@@ -211,6 +211,17 @@ export default function LaofusHomeScreen({ navigation }: Props) {
             <Tile theme={theme} label="전량매도가" value={usd(ind.fullSellPrice)} sub="평단 +20%" />
           </View>
 
+          <Pressable
+            onPress={() => navigation.navigate('LaofusAvgTable')}
+            style={[styles.sectionCard, styles.avgEntry, { backgroundColor: theme.card, borderColor: theme.border }]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>추가매수 평단표</Text>
+              <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 2 }}>한 주 살 때마다 평단·손익률이 어떻게 바뀌는지 봐요</Text>
+            </View>
+            <Text style={{ color: theme.brand, fontSize: 18, fontWeight: '700' }}>›</Text>
+          </Pressable>
+
           <View style={[styles.sectionCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>오늘 걸릴 주문</Text>
             <Text style={{ color: theme.textMuted, fontSize: 11.5, marginBottom: 10 }}>
@@ -258,6 +269,7 @@ const styles = StyleSheet.create({
   tileLabelRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   sectionCard: { borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 12 },
   sectionTitle: { fontSize: 14, fontWeight: '700' },
+  avgEntry: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sectionHeaderRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 4 },
   legRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   legDistance: { width: 52, textAlign: 'right', fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums'] },

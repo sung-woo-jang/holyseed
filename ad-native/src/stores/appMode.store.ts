@@ -2,9 +2,9 @@ import { create } from 'zustand';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
-export type AppMode = 'assetDiary' | 'laofus' | 'worklog';
+export type AppMode = 'assetDiary' | 'laofus' | 'worklog' | 'tools';
 
-const VALID_MODES: AppMode[] = ['assetDiary', 'laofus', 'worklog'];
+const VALID_MODES: AppMode[] = ['assetDiary', 'laofus', 'worklog', 'tools'];
 const KEY = 'app_mode';
 const isWeb = Platform.OS === 'web';
 

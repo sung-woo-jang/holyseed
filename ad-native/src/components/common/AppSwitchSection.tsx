@@ -14,8 +14,8 @@ export default function AppSwitchSection() {
   const mode = useAppModeStore((s) => s.mode);
   const switchMode = useAppModeStore((s) => s.switchMode);
   const isOwner = useAuthStore((s) => s.user?.isOwner !== false);
-  // 라오어·근무일지는 소유자 계정 전용
-  const others = APP_CATALOG.filter((app) => app.mode !== mode && (isOwner || app.mode === 'assetDiary'));
+  // 라오어·근무일지는 소유자 계정 전용 (잡기능은 개인 데이터가 없어 누구나)
+  const others = APP_CATALOG.filter((app) => app.mode !== mode && (isOwner || app.mode === 'assetDiary' || app.mode === 'tools'));
 
   if (others.length === 0) return null;
 

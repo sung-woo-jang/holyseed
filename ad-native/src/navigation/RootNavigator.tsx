@@ -9,6 +9,7 @@ import AuthNavigator from './AuthNavigator';
 import MainTabNavigator from './MainTabNavigator';
 import LaofusRootTabNavigator from './LaofusRootTabNavigator';
 import WorklogRootTabNavigator from './WorklogRootTabNavigator';
+import ToolsRootTabNavigator from './ToolsRootTabNavigator';
 import OnboardingScreen from '../screens/auth/OnboardingScreen';
 import BootErrorScreen from '../screens/auth/BootErrorScreen';
 import { navigationRef } from './navigationRef';
@@ -27,7 +28,7 @@ export default function RootNavigator() {
   // 소유자가 아닌 계정(가족)에게는 라오어·근무일지가 없다 — 마지막으로 쓰던 모드가 그쪽이어도 자산일기로 돌려보낸다
   const notOwner = isAuthenticated && user?.isOwner === false;
   useEffect(() => {
-    if (notOwner && modeReady && mode !== 'assetDiary') void switchMode('assetDiary');
+    if (notOwner && modeReady && mode !== 'assetDiary' && mode !== 'tools') void switchMode('assetDiary');
   }, [notOwner, modeReady, mode, switchMode]);
 
   // 객체가 아니라 id만 의존성으로 쓴다 — 앱으로 돌아올 때마다 가구 목록을 다시 받아 같은 가구여도 새 객체가 들어오는데,
@@ -43,6 +44,7 @@ export default function RootNavigator() {
     let target: string | null = null;
     if (mode === 'laofus') target = 'Home';
     else if (mode === 'worklog') target = 'Worklog';
+    else if (mode === 'tools') target = 'Tools';
     else if (mode === 'assetDiary' && isAuthenticated && householdId !== null) target = 'Home';
     if (!target) return;
     const id = setTimeout(() => {
@@ -67,6 +69,7 @@ export default function RootNavigator() {
   if (!isAuthenticated) return <AuthNavigator />;
   if (mode === 'laofus' && !notOwner) return <LaofusRootTabNavigator />;
   if (mode === 'worklog' && !notOwner) return <WorklogRootTabNavigator />;
+  if (mode === 'tools') return <ToolsRootTabNavigator />;
   if (!currentHousehold) return <OnboardingScreen />;
   return <MainTabNavigator />;
 }

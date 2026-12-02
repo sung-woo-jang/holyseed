@@ -600,7 +600,7 @@ export class LaofusEngineService {
 
     const date = kstDate();
     const existing = await this.snapshotRepo.findOne({ where: { date } });
-    return this.snapshotRepo.save({
+    const saved = await this.snapshotRepo.save({
       ...(existing ?? {}),
       date,
       totalValueUsd: String(Math.round(totalValueUsd * 100) / 100),
@@ -611,5 +611,43 @@ export class LaofusEngineService {
       fxRate: String(rate),
       holdingsJson,
     });
+    await this.syncToAssetSnapshot(saved.date, saved.totalValueKrw);
+    return saved;
+  }
+
+  /**
+   * 실계좌 일별 총자산(KRW)을 자산일기 '증권계좌' 자산의 일별 스냅샷(ad.asset_snapshots)에 같은 날짜로 upsert.
+   * 자산 id는 LAOFUS_ASSET_SYNC_ID(기본 9). 실패해도 라오어 스냅샷 기록 자체는 유지한다.
+   */
+  private async syncToAssetSnapshot(date: string, totalValueKrw: string): Promise<void> {
+    const assetId = Number(process.env.LAOFUS_ASSET_SYNC_ID ?? 9);
+    if (!Number.isInteger(assetId) || assetId <= 0) return;
+    try {
+      const asset: { id: number }[] = await this.dataSource.query('SELECT id FROM ad.assets WHERE id = $1', [assetId]);
+      if (asset.length === 0) {
+        this.logger.warn(`자산 스냅샷 동기화 스킵: ad.assets id=${assetId} 없음`);
+        return;
+      }
+      const existing: { id: number }[] = await this.dataSource.query(
+        'SELECT id FROM ad.asset_snapshots WHERE asset_id = $1 AND date = $2',
+        [assetId, date],
+      );
+      if (existing.length > 0) {
+        await this.dataSource.query(
+          `UPDATE ad.asset_snapshots
+              SET value = $3, value_krw = $3, fx_rate_to_krw = 1, note = NULL, "updatedAt" = now()
+            WHERE asset_id = $1 AND date = $2`,
+          [assetId, date, totalValueKrw],
+        );
+      } else {
+        await this.dataSource.query(
+          `INSERT INTO ad.asset_snapshots (asset_id, date, value, fx_rate_to_krw, value_krw)
+           VALUES ($1, $2, $3, 1, $3)`,
+          [assetId, date, totalValueKrw],
+        );
+      }
+    } catch (e) {
+      this.logger.warn(`자산 스냅샷 동기화 실패(라오어 스냅샷은 기록됨): ${e instanceof Error ? e.message : e}`);
+    }
   }
 }

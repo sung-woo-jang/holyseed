@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { AdUser } from '../users/entities/ad-user.entity';
 import { McpToken } from './entities/mcp-token.entity';
 import { OwnerToolsMcpService } from './owner-tools.service';
+import { SiteMemoToolsMcpService } from './site-memo-tools.service';
 
 /**
  * 자산일기 API를 MCP 도구로 노출 (조회 + 입력, 수정·삭제 제외).
@@ -28,6 +29,7 @@ export class McpService {
     @InjectRepository(McpToken)
     private readonly tokenRepo: Repository<McpToken>,
     private readonly ownerTools: OwnerToolsMcpService,
+    private readonly siteMemoTools: SiteMemoToolsMcpService,
   ) {}
 
   /** 토큰 → 소유 계정 조회. 없으면 null (컨트롤러가 404 처리) */
@@ -373,6 +375,9 @@ export class McpService {
       },
       () => this.call(user, async (api, hid) => this.unwrap(await api.get(`/households/${hid}/comparison/yearly`))),
     );
+
+    // 현장 자재 메모는 계정별 데이터라 소유자 게이트 없이 모든 토큰에 노출 (REST가 본인 데이터만 반환)
+    this.siteMemoTools.registerTools(server, () => this.getApi(user));
 
     // 소유자 계정일 때만 근무일지/VR/지출내역 도구도 같이 노출
     const ownerEmail = (this.configService.get('MCP_OWNER_EMAIL') || '').toLowerCase();

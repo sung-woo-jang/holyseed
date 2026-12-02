@@ -7,10 +7,11 @@ import { McpService } from './mcp.service';
 import { McpTokenController } from './mcp-token.controller';
 import { McpTokenService } from './mcp-token.service';
 import { OwnerToolsMcpService } from './owner-tools.service';
+import { SiteMemoToolsMcpService } from './site-memo-tools.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([McpToken]), JwtModule],
   controllers: [McpController, McpTokenController],
-  providers: [McpService, McpTokenService, OwnerToolsMcpService],
+  providers: [McpService, McpTokenService, OwnerToolsMcpService, SiteMemoToolsMcpService],
 })
 export class AdMcpModule {}

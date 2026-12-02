@@ -2,11 +2,22 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import ToolsHomeScreen from '../screens/tools/ToolsHomeScreen';
 import FilmProjectsScreen from '../screens/tools/film/FilmProjectsScreen';
 import FilmProjectScreen from '../screens/tools/film/FilmProjectScreen';
+import SiteListScreen from '../screens/tools/site-memo/SiteListScreen';
+import SiteDetailScreen from '../screens/tools/site-memo/SiteDetailScreen';
+import ZoneScreen from '../screens/tools/site-memo/ZoneScreen';
+import SiteSummaryScreen from '../screens/tools/site-memo/SiteSummaryScreen';
+import PresetsScreen from '../screens/tools/site-memo/PresetsScreen';
+import TextButton from '../components/ui/TextButton';
 
 export type ToolsStackParamList = {
   ToolsHome: undefined;
   FilmProjects: undefined;
   FilmProject: { id: string };
+  SiteList: undefined;
+  SiteDetail: { id: number };
+  Zone: { id: number };
+  SiteSummary: { id: number };
+  SitePresets: undefined;
 };
 
 const Stack = createNativeStackNavigator<ToolsStackParamList>();
@@ -17,6 +28,18 @@ export default function ToolsStack() {
       <Stack.Screen name="ToolsHome" component={ToolsHomeScreen} options={{ headerShown: false }} />
       <Stack.Screen name="FilmProjects" component={FilmProjectsScreen} options={{ title: '필름 재단' }} />
       <Stack.Screen name="FilmProject" component={FilmProjectScreen} options={{ title: '' }} />
+      <Stack.Screen
+        name="SiteList"
+        component={SiteListScreen}
+        options={({ navigation }) => ({
+          title: '현장 자재 메모',
+          headerRight: () => <TextButton onPress={() => navigation.navigate('SitePresets')}>자재 목록</TextButton>,
+        })}
+      />
+      <Stack.Screen name="SiteDetail" component={SiteDetailScreen} options={{ title: '' }} />
+      <Stack.Screen name="Zone" component={ZoneScreen} options={{ title: '' }} />
+      <Stack.Screen name="SiteSummary" component={SiteSummaryScreen} options={{ title: '현장 요약' }} />
+      <Stack.Screen name="SitePresets" component={PresetsScreen} options={{ title: '자재 목록 관리' }} />
     </Stack.Navigator>
   );
 }

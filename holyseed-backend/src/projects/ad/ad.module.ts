@@ -17,6 +17,7 @@ import { VrModule } from './modules/vr/vr.module';
 import { WorklogModule } from './modules/worklog/worklog.module';
 import { ExpenseModule } from './modules/expense/expense.module';
 import { SpacexModule } from './modules/spacex/spacex.module';
+import { SiteMemoModule } from './modules/site-memo/site-memo.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { SpacexModule } from './modules/spacex/spacex.module';
     WorklogModule,
     ExpenseModule,
     SpacexModule,
+    SiteMemoModule,
   ],
 })
 export class AdModule {}

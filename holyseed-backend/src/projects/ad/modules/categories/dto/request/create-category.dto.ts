@@ -32,7 +32,10 @@ export class CreateCategoryDto {
   @IsNumber()
   parentId?: number;
 
-  @ApiPropertyOptional({ enum: CostType, description: '기본 분류 (지출 카테고리에 소비 성격을 미리 지정 — 거래 기록 시 자동 반영됨)' })
+  @ApiPropertyOptional({
+    enum: CostType,
+    description: '기본 분류 (지출 카테고리에 소비 성격을 미리 지정 — 거래 기록 시 자동 반영됨)',
+  })
   @IsOptional()
   @IsEnum(CostType)
   defaultCostType?: CostType;

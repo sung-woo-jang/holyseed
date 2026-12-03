@@ -335,7 +335,9 @@ export class LaofusEngineService {
 
       if (!opts.live) {
         for (const leg of computeBuyLocLegs(s)) {
-          log(`[dry] LOC 매수 예정: ${leg.quantity}주 @ $${leg.price} (${leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액'} 단위)`);
+          log(
+            `[dry] LOC 매수 예정: ${leg.quantity}주 @ $${leg.price} (${leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액'} 단위)`,
+          );
         }
         for (const leg of computeSellLocLegs(s)) {
           log(`[dry] LOC 매도 예정: ${leg.quantity}주 @ $${leg.price} (${leg.kind})`);
@@ -369,7 +371,8 @@ export class LaofusEngineService {
             await this.event('info', `체결 대기 주문 ${remainingPending}건 있지만 매수는 그대로 진행`, runId);
           }
           const orderLegs = legs.map((leg) => {
-            const cap = refPrice !== null ? capLegPriceForDeviation(leg.price, refPrice) : { price: leg.price, capped: false };
+            const cap =
+              refPrice !== null ? capLegPriceForDeviation(leg.price, refPrice) : { price: leg.price, capped: false };
             return { ...leg, orderPrice: cap.price, capped: cap.capped };
           });
           for (const leg of orderLegs) {
@@ -400,10 +403,16 @@ export class LaofusEngineService {
               } catch (e) {
                 // 기본 leg(별지점·평단) 실패는 기존처럼 런 전체 오류, 분할 사다리 실패는 그 단만 건너뛰고 계속
                 if (!leg.ladder) throw e;
-                await this.event('warn', `분할 LOC 접수 실패(건너뜀): ${leg.quantity}주 @ $${leg.orderPrice} — ${e instanceof Error ? e.message : e}`, runId);
+                await this.event(
+                  'warn',
+                  `분할 LOC 접수 실패(건너뜀): ${leg.quantity}주 @ $${leg.orderPrice} — ${e instanceof Error ? e.message : e}`,
+                  runId,
+                );
                 continue;
               }
-              log(`LOC 매수 접수: ${leg.quantity}주 @ $${leg.orderPrice}${leg.capped ? ` (원래 $${leg.price})` : ''} (${kind}) — ${placed.orderId}`);
+              log(
+                `LOC 매수 접수: ${leg.quantity}주 @ $${leg.orderPrice}${leg.capped ? ` (원래 $${leg.price})` : ''} (${kind}) — ${placed.orderId}`,
+              );
               await this.pendingRepo.save({
                 orderId: placed.orderId,
                 clientOrderId,
@@ -526,8 +535,7 @@ export class LaofusEngineService {
     // 더 흘러내릴수록 우리 주문가(제출 시점 가격 기준 고정)와 실제 마감가의 괴리가 계속 벌어져
     // 마감 판정 때 거부당할 위험이 커진다(2026-09-23 실제 발견). 전일 종가는 하루 동안 안 바뀌는
     // 고정값이라, 토스가 실제로 비교하는 기준("전일 종가와의 괴리")과 항상 같은 기준점을 쓰게 된다.
-    const refPrice =
-      opts.injectedPrice !== null && !opts.live ? opts.injectedPrice : await this.getPreviousClose();
+    const refPrice = opts.injectedPrice !== null && !opts.live ? opts.injectedPrice : await this.getPreviousClose();
     const buyPrice = round2(refPrice * 1.1);
     const oneBuyAmount = computeIndicators({ ...s, T: 0 }).oneBuyAmount;
     const quantity = Math.max(1, Math.floor(oneBuyAmount / buyPrice));

@@ -420,7 +420,10 @@ export class SiteMemoService {
     if (!usage) throw new NotFoundException('기록을 찾을 수 없습니다.');
     await this.ownedMaterial(usage.materialId, userId);
     const result = await this.ds.transaction(async (m) => {
-      const material = await m.findOne(SiteMemoMaterial, { where: { id: usage.materialId }, lock: { mode: 'pessimistic_write' } });
+      const material = await m.findOne(SiteMemoMaterial, {
+        where: { id: usage.materialId },
+        lock: { mode: 'pessimistic_write' },
+      });
       const fresh = await m.findOne(SiteMemoUsage, { where: { id: usageId } });
       if (!material || !fresh) throw new NotFoundException('이미 되돌린 기록입니다.');
       // 수량에 미친 영향: USE는 −amount, RESTOCK·ADJUST는 +amount → 되돌리면 반대로
@@ -481,18 +484,24 @@ export class SiteMemoService {
 
     const itemList = [...items.values()];
     /** 다 쓴 자재: 미사용이 0이고 사용 기록이 있는 것 */
-    const finished = itemList.filter((it) => it.unused <= 0 && it.used > 0).map((it) => ({ name: it.name, unit: it.unit, used: it.used }));
+    const finished = itemList
+      .filter((it) => it.unused <= 0 && it.used > 0)
+      .map((it) => ({ name: it.name, unit: it.unit, used: it.used }));
 
     const lines: string[] = [];
     lines.push(`[${site.name} · ${WORK_TYPE_LABEL[site.workType]}] ${kstToday().md} 기준`);
     lines.push('');
     for (const it of itemList) {
-      lines.push(`■ ${it.name}  미사용 ${qtyText(it.unused)}${it.unit} / 사용 ${qtyText(it.used)}${it.unit} / 총 ${qtyText(it.total)}${it.unit}`);
+      lines.push(
+        `■ ${it.name}  미사용 ${qtyText(it.unused)}${it.unit} / 사용 ${qtyText(it.used)}${it.unit} / 총 ${qtyText(it.total)}${it.unit}`,
+      );
     }
     if (itemList.length === 0) lines.push('(등록된 자재가 없습니다)');
     lines.push('');
     if (finished.length > 0) {
-      lines.push(`다 쓴 것 ${finished.length}개: ${finished.map((f) => `${f.name} ${qtyText(f.used)}${f.unit}`).join(', ')}`);
+      lines.push(
+        `다 쓴 것 ${finished.length}개: ${finished.map((f) => `${f.name} ${qtyText(f.used)}${f.unit}`).join(', ')}`,
+      );
     }
     lines.push(`구역별: ${zoneTotals.map((z) => `${z.name} ${z.count}개`).join(' · ') || '-'}`);
 
@@ -526,7 +535,10 @@ export class SiteMemoService {
 
   async createPreset(dto: CreatePresetDto, userId: number): Promise<SiteMemoPreset> {
     await this.seedPresets(userId);
-    const last = await this.presetRepo.findOne({ where: { userId, workType: dto.workType }, order: { sortOrder: 'DESC' } });
+    const last = await this.presetRepo.findOne({
+      where: { userId, workType: dto.workType },
+      order: { sortOrder: 'DESC' },
+    });
     return this.presetRepo.save(
       this.presetRepo.create({
         userId,

@@ -26,7 +26,14 @@ function build(siteOverride: Partial<typeof site> = {}) {
   const zoneRepo = { find: jest.fn().mockResolvedValue(zones) };
   const matRepo = { find: jest.fn().mockResolvedValue(mats) };
   const ds = { query: jest.fn().mockResolvedValue(usedRows) };
-  return new SiteMemoService(ds as never, siteRepo as never, zoneRepo as never, matRepo as never, {} as never, {} as never);
+  return new SiteMemoService(
+    ds as never,
+    siteRepo as never,
+    zoneRepo as never,
+    matRepo as never,
+    {} as never,
+    {} as never,
+  );
 }
 
 describe('SiteMemoService', () => {

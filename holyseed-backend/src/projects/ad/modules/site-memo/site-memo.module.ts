@@ -6,7 +6,10 @@ import { SiteMemoController } from './site-memo.controller';
 import { SiteMemoService } from './site-memo.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([SiteMemoSite, SiteMemoZone, SiteMemoMaterial, SiteMemoPreset, SiteMemoUsage]), FilesModule],
+  imports: [
+    TypeOrmModule.forFeature([SiteMemoSite, SiteMemoZone, SiteMemoMaterial, SiteMemoPreset, SiteMemoUsage]),
+    FilesModule,
+  ],
   controllers: [SiteMemoController],
   providers: [SiteMemoService],
 })

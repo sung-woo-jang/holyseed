@@ -18,7 +18,10 @@ export class SiteMemoToolsMcpService {
 
   private fail(e: unknown) {
     const msg = (e as any)?.response?.data?.message ?? (e instanceof Error ? e.message : '요청에 실패했습니다.');
-    return { content: [{ type: 'text' as const, text: `오류: ${Array.isArray(msg) ? msg.join(', ') : msg}` }], isError: true };
+    return {
+      content: [{ type: 'text' as const, text: `오류: ${Array.isArray(msg) ? msg.join(', ') : msg}` }],
+      isError: true,
+    };
   }
 
   private unwrap(res: { data: any }) {
@@ -36,7 +39,8 @@ export class SiteMemoToolsMcpService {
         return this.fail(e);
       }
     };
-    const post = (path: string, body?: unknown) => run(async (api) => this.unwrap(await api.post(`/site-memo${path}`, body ?? {})));
+    const post = (path: string, body?: unknown) =>
+      run(async (api) => this.unwrap(await api.post(`/site-memo${path}`, body ?? {})));
 
     // ── 조회 ──
     registerTool(
@@ -54,7 +58,8 @@ export class SiteMemoToolsMcpService {
       'site_memo_get_site',
       {
         title: '현장 상세',
-        description: '현장 한 곳의 구역 목록과 구역별 자재 줄 수(materialCount)·다 쓴 줄 수(emptyCount: 미사용 0)를 조회합니다.',
+        description:
+          '현장 한 곳의 구역 목록과 구역별 자재 줄 수(materialCount)·다 쓴 줄 수(emptyCount: 미사용 0)를 조회합니다.',
         inputSchema: { siteId: z.number().int().describe('현장 id (site_memo_list_sites에서 확인)') },
       },
       ({ siteId }) => post('/sites/detail', { id: siteId }),
@@ -86,7 +91,8 @@ export class SiteMemoToolsMcpService {
       'site_memo_list_presets',
       {
         title: '추천 자재 목록',
-        description: '공종(ROOF 옥상방수 / PARKING 주차장 바닥 / ETC 기타)별 추천 자재와 기본 단위를 조회합니다. hidden=true는 앱 칩에서 숨긴 항목입니다.',
+        description:
+          '공종(ROOF 옥상방수 / PARKING 주차장 바닥 / ETC 기타)별 추천 자재와 기본 단위를 조회합니다. hidden=true는 앱 칩에서 숨긴 항목입니다.',
         inputSchema: {},
       },
       () => run(async (api) => this.unwrap(await api.get('/site-memo/presets'))),
@@ -147,7 +153,11 @@ export class SiteMemoToolsMcpService {
           materialId: z.number().int().describe('자재 id (site_memo_get_zone에서 확인)'),
           amount: z.number().positive().describe('이번에 쓴 양'),
           memo: z.string().optional(),
-          usedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('쓴 날 YYYY-MM-DD'),
+          usedOn: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional()
+            .describe('쓴 날 YYYY-MM-DD'),
         },
       },
       ({ materialId, ...dto }) => post(`/materials/${materialId}/use`, dto),
@@ -157,12 +167,17 @@ export class SiteMemoToolsMcpService {
       'site_memo_restock_material',
       {
         title: '자재 입고 기록',
-        description: '자재가 더 들어왔을 때 미사용 수량에 amount만큼 더하고 입고 기록을 남깁니다. 총(total)도 그만큼 늘어납니다.',
+        description:
+          '자재가 더 들어왔을 때 미사용 수량에 amount만큼 더하고 입고 기록을 남깁니다. 총(total)도 그만큼 늘어납니다.',
         inputSchema: {
           materialId: z.number().int(),
           amount: z.number().positive().describe('새로 들어온 양'),
           memo: z.string().optional(),
-          usedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('들어온 날 YYYY-MM-DD'),
+          usedOn: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional()
+            .describe('들어온 날 YYYY-MM-DD'),
         },
       },
       ({ materialId, ...dto }) => post(`/materials/${materialId}/restock`, dto),
@@ -210,7 +225,8 @@ export class SiteMemoToolsMcpService {
       'site_memo_update_site',
       {
         title: '현장 수정',
-        description: '현장 이름·공종·주소·메모를 고치거나 status로 완료 처리(DONE) / 진행 중 복귀(ACTIVE)합니다. 보낸 항목만 바뀝니다.',
+        description:
+          '현장 이름·공종·주소·메모를 고치거나 status로 완료 처리(DONE) / 진행 중 복귀(ACTIVE)합니다. 보낸 항목만 바뀝니다.',
         inputSchema: {
           siteId: z.number().int(),
           name: z.string().optional(),

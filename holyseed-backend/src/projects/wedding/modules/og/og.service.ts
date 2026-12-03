@@ -22,7 +22,12 @@ export class OgService {
   async renderOgHtml(slug: string): Promise<string> {
     const couple = await this.coupleRepo.findOne({ where: { slug } });
     if (!couple) {
-      return this.buildHtml({ title: 'Wedding Archive', description: '', imageUrl: undefined, url: `${SITE_ORIGIN}/${slug}` });
+      return this.buildHtml({
+        title: 'Wedding Archive',
+        description: '',
+        imageUrl: undefined,
+        url: `${SITE_ORIGIN}/${slug}`,
+      });
     }
 
     let media: WeddingMedia | null = null;
@@ -41,9 +46,12 @@ export class OgService {
     const title = `${couple.groomName} ♥ ${couple.brideName} 결혼식에 초대합니다`;
     const venue = couple.weddingVenue as { name?: string } | undefined;
     const dateLabel = couple.weddingDate
-      ? new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Seoul' }).format(
-          new Date(couple.weddingDate),
-        )
+      ? new Intl.DateTimeFormat('ko-KR', {
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric',
+          timeZone: 'Asia/Seoul',
+        }).format(new Date(couple.weddingDate))
       : '';
     const description = [dateLabel, venue?.name].filter(Boolean).join(' · ') || '저희 결혼식에 초대합니다.';
     const imageUrl = media ? `${SITE_ORIGIN}/api/wedding/media/${media.id}/resized` : undefined;
@@ -63,7 +71,8 @@ export class OgService {
     imageUrl?: string;
     url: string;
   }): string {
-    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const esc = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
     return `<!DOCTYPE html>
 <html lang="ko">

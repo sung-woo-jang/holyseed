@@ -69,7 +69,9 @@ export class LaofusController {
   }
 
   @Get('ledger')
-  @ApiOperation({ summary: '토스증권 원장 기반 넣은 돈·평가액·총손익 + 손익 구성 + 월별 입출금 + 종목별 실현손익 (읽기 전용)' })
+  @ApiOperation({
+    summary: '토스증권 원장 기반 넣은 돈·평가액·총손익 + 손익 구성 + 월별 입출금 + 종목별 실현손익 (읽기 전용)',
+  })
   async getLedger() {
     return ok(await this.ledger.getSummary());
   }

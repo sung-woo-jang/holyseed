@@ -8,6 +8,14 @@ import { GuestbookModule } from './modules/guestbook/guestbook.module';
 import { OgModule } from './modules/og/og.module';
 
 @Module({
-  imports: [WeddingAuthModule, CouplesModule, MediaModule, AttendanceModule, ContentRowsModule, GuestbookModule, OgModule],
+  imports: [
+    WeddingAuthModule,
+    CouplesModule,
+    MediaModule,
+    AttendanceModule,
+    ContentRowsModule,
+    GuestbookModule,
+    OgModule,
+  ],
 })
 export class WeddingModule {}

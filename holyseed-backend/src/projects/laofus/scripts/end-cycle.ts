@@ -72,8 +72,12 @@ async function main() {
 
   console.log(`${apply ? '[적용]' : '[미리보기 — DB 변경 없음]'} ${SYMBOL} ${openCycle.cycleNo}차 사이클 종료`);
   console.log(`  endDate: ${today}`);
-  console.log(`  profit: $${profit} (${(profitPct * 100).toFixed(2)}%)  = (잔금 $${cash} − 원금 $${principal}) + 보유 원가 $${remainingCostBasis}`);
-  console.log(`  engine_state: cycleDone=true, cash $${cash} → $0 (VR로 이전할 금액), 수량 ${quantity}주 @ $${avgPrice} 유지`);
+  console.log(
+    `  profit: $${profit} (${(profitPct * 100).toFixed(2)}%)  = (잔금 $${cash} − 원금 $${principal}) + 보유 원가 $${remainingCostBasis}`,
+  );
+  console.log(
+    `  engine_state: cycleDone=true, cash $${cash} → $0 (VR로 이전할 금액), 수량 ${quantity}주 @ $${avgPrice} 유지`,
+  );
 
   if (!apply) {
     console.log('실제 반영하려면 --apply를 붙여 다시 실행하세요.');

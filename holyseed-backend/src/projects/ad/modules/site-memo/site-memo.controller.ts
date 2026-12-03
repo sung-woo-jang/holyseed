@@ -204,6 +204,8 @@ export class SiteMemoController {
   async uploadPhotos(@UploadedFiles() files: Express.Multer.File[]) {
     if (!files || files.length === 0) throw new BadRequestException('사진을 선택해 주세요.');
     const results = await Promise.all(files.map((f) => this.filesService.uploadImage(f, 'site-memo')));
-    return ok('사진을 업로드했습니다.', { photos: results.map((r) => ({ filename: r.filename, path: r.path, url: r.url })) });
+    return ok('사진을 업로드했습니다.', {
+      photos: results.map((r) => ({ filename: r.filename, path: r.path, url: r.url })),
+    });
   }
 }

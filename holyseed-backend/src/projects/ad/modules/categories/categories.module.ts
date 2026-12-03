@@ -11,7 +11,10 @@ import { CategoriesService } from './categories.service';
 import { MembershipGuard } from '../../common/guards/membership.guard';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Category, CategoryIconAsset, Membership, Transaction, RecurringTransaction]), FilesModule],
+  imports: [
+    TypeOrmModule.forFeature([Category, CategoryIconAsset, Membership, Transaction, RecurringTransaction]),
+    FilesModule,
+  ],
   controllers: [CategoriesController],
   providers: [CategoriesService, MembershipGuard],
   exports: [CategoriesService],

@@ -31,34 +31,60 @@ export class IdDto {
 
 export class CreateSiteDto {
   @ApiProperty({ example: '계산동 ○○아파트' })
-  @IsString() @MaxLength(200) @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  @Transform(trim)
   name: string;
 
   @ApiProperty({ enum: SiteWorkType })
   @IsEnum(SiteWorkType)
   workType: SiteWorkType;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  @Transform(trim)
   address?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Transform(trim)
   memo?: string;
 }
 
 export class UpdateSiteDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  @Transform(trim)
   name?: string;
 
-  @ApiPropertyOptional({ enum: SiteWorkType }) @IsOptional() @IsEnum(SiteWorkType)
+  @ApiPropertyOptional({ enum: SiteWorkType })
+  @IsOptional()
+  @IsEnum(SiteWorkType)
   workType?: SiteWorkType;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  @Transform(trim)
   address?: string | null;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Transform(trim)
   memo?: string | null;
 
-  @ApiPropertyOptional({ enum: SiteStatus }) @IsOptional() @IsEnum(SiteStatus)
+  @ApiPropertyOptional({ enum: SiteStatus })
+  @IsOptional()
+  @IsEnum(SiteStatus)
   status?: SiteStatus;
 }
 
@@ -66,24 +92,40 @@ export class CreateZoneDto {
   @ApiProperty() @IsInt() siteId: number;
 
   @ApiProperty({ example: '옥상 A' })
-  @IsString() @MaxLength(100) @Transform(trim)
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   name: string;
 }
 
 export class UpdateZoneDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   name?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Transform(trim)
   memo?: string | null;
 
   @ApiPropertyOptional({ type: [PhotoDto] })
-  @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PhotoDto)
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PhotoDto)
   photos?: PhotoDto[];
 }
 
 export class ReorderDto {
-  @ApiProperty({ type: [Number] }) @IsArray() @IsInt({ each: true })
+  @ApiProperty({ type: [Number] })
+  @IsArray()
+  @IsInt({ each: true })
   ids: number[];
 }
 
@@ -91,61 +133,116 @@ export class CreateMaterialDto {
   @ApiProperty() @IsInt() zoneId: number;
 
   @ApiProperty({ example: '우레탄 중도' })
-  @IsString() @MaxLength(100) @Transform(trim)
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   name: string;
 
-  @ApiPropertyOptional({ example: '20kg 세트' }) @IsOptional() @IsString() @MaxLength(100) @Transform(trim)
+  @ApiPropertyOptional({ example: '20kg 세트' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   spec?: string;
 
-  @ApiPropertyOptional({ example: 3 }) @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100000)
+  @ApiPropertyOptional({ example: 3 })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000)
   quantity?: number;
 
-  @ApiPropertyOptional({ example: '통' }) @IsOptional() @IsString() @MaxLength(10) @Transform(trim)
+  @ApiPropertyOptional({ example: '통' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  @Transform(trim)
   unit?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Transform(trim)
   memo?: string;
 
   @ApiPropertyOptional({ type: [PhotoDto] })
-  @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PhotoDto)
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PhotoDto)
   photos?: PhotoDto[];
 }
 
 export class UpdateMaterialDto {
   /** 다른 구역으로 옮기기 */
-  @ApiPropertyOptional() @IsOptional() @IsInt()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
   zoneId?: number;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   name?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   spec?: string | null;
 
-  @ApiPropertyOptional() @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100000)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000)
   quantity?: number;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(10) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  @Transform(trim)
   unit?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Transform(trim)
   memo?: string | null;
 
   @ApiPropertyOptional({ type: [PhotoDto] })
-  @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PhotoDto)
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PhotoDto)
   photos?: PhotoDto[];
 }
 
 export class UsageDto {
   @ApiProperty({ example: 3, description: '쓴(들어온) 수량 — 0보다 커야 함' })
-  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(100000)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100000)
   amount: number;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @Transform(trim)
   memo?: string;
 
   @ApiPropertyOptional({ example: '2026-12-03', description: '쓴 날 (기본: 오늘)' })
-  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '날짜는 YYYY-MM-DD 형식이어야 합니다.' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '날짜는 YYYY-MM-DD 형식이어야 합니다.' })
   usedOn?: string;
 }
 
@@ -157,23 +254,41 @@ export class UsagesQueryDto {
 }
 
 export class CreatePresetDto {
-  @ApiProperty({ enum: SiteWorkType }) @IsEnum(SiteWorkType)
+  @ApiProperty({ enum: SiteWorkType })
+  @IsEnum(SiteWorkType)
   workType: SiteWorkType;
 
-  @ApiProperty() @IsString() @MaxLength(100) @Transform(trim)
+  @ApiProperty()
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   name: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(10) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  @Transform(trim)
   defaultUnit?: string;
 }
 
 export class UpdatePresetDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(trim)
   name?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(10) @Transform(trim)
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  @Transform(trim)
   defaultUnit?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsBoolean()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
   hidden?: boolean;
 }

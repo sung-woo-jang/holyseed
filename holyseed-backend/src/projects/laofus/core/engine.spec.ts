@@ -102,7 +102,17 @@ describe('worstCaseLocSpend', () => {
   });
 
   it('기존 2-leg(분할 없음)는 한도가×수량 합과 같다', () => {
-    expect(worstCaseLocSpend([{ orderPrice: 124.79, quantity: 1 }, { orderPrice: 124.79, quantity: 1 }])).toBe(249.58);
-    expect(worstCaseLocSpend([{ orderPrice: 80, quantity: 1 }, { orderPrice: 70, quantity: 2 }])).toBe(210);
+    expect(
+      worstCaseLocSpend([
+        { orderPrice: 124.79, quantity: 1 },
+        { orderPrice: 124.79, quantity: 1 },
+      ]),
+    ).toBe(249.58);
+    expect(
+      worstCaseLocSpend([
+        { orderPrice: 80, quantity: 1 },
+        { orderPrice: 70, quantity: 2 },
+      ]),
+    ).toBe(210);
   });
 });

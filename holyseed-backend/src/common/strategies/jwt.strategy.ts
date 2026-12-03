@@ -18,7 +18,6 @@ const PROJECT_PREFIXES: Record<string, string> = {
   '/api/ad': 'ad',
   '/api/laofus': 'ad',
   '/api/wedding': 'wedding',
-  '/api/fridge': 'fridge',
 };
 
 @Injectable()

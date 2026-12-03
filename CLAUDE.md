@@ -22,8 +22,6 @@ holyseed/
 │
 ├── wedding-front/           # 결혼식 아카이브 웹앱 (Vite + React)
 │
-├── fridge-front/            # 냉장고 대시보드 (Vite + React + Tailwind, iPad·폰 PWA)
-│
 └── holyseed-backend/    # API 서버 (NestJS)
     └── CLAUDE.md            # Backend 프로젝트 가이드
 ```
@@ -44,15 +42,6 @@ holyseed/
 
 - Vite 6 + React 19 + CSS Modules, FSD 구조
 - 개발 서버: localhost:3600
-
-### 1-1. fridge-front (냉장고 대시보드)
-
-- 냉장고에 붙이는 iPad + 폰용 대시보드(홈·캘린더·재료·장보기·설정, 야간모드, 가구 단위 공유). `fridge.holyseed.p-e.kr`
-- Vite 6 + React 19 + Tailwind 4 + TanStack Query + zustand + PWA. **루트 워크스페이스에 포함되지 않음** — 자체 `yarn.lock`/`node_modules` (`cd fridge-front && yarn install`)
-- 개발 서버: localhost:4000 (`/api` → :8000 프록시). 루트에서 `yarn dev:fridge`·`yarn build:fridge`·`yarn typecheck:fridge`
-- 구글 로그인만 지원. 로그인 토큰은 localStorage `@fridge:*`. 서버 상태는 `GET /api/fridge/state` 한 번 + 30초 폴링/포커스 refetch
-- 배포: `deploy-fridge-front.yml`이 빌드만 하고, nginx가 `fridge-front/dist`를 레포 경로에서 직접 서빙 (pm2 프로세스 없음). 날씨는 `weather.sample.ts` 고정값(추후 연동)
-- 옛 웹 대시보드와 그 도메인은 2026-10-01에 삭제됨. 라오어(무한매수법)·VR·근무일지는 ad-native 앱에서만 봄
 
 ### 1-2. ad-native (자산일기 React Native 앱)
 
@@ -100,12 +89,6 @@ holyseed/
   - `OWNER_ONLY=false`면 검사 해제(롤아웃·비상용) — 라오어는 이때만 예전처럼 익명 조회 허용. **운영은 true(또는 미설정)**. 값을 바꾸면 `holyseed-backend` + `laofus-backend`(delete+start 절차) 둘 다 재시작
   - `/vr/run`은 소유자 + `X-Laofus-Key`, `/laofus/run`은 서버 키만. JWT는 `aud=ad`만 인정(`/api/laofus` 포함). `/users/me`·로그인 응답의 `isOwner`로 앱이 라오어·근무일지 모드를 숨김
   - id로 직접 수정하는 경로(정기 항목·카테고리·초대 취소·스냅샷 조회·자산 상세)는 서비스에서 가구 멤버십/권한 확인
-- **FRIDGE 프로젝트**: `src/projects/fridge/` - 냉장고 대시보드 (`fridge` 스키마, `/api/fridge/*`)
-  - AD와 **완전 독립**: 자체 DB 스키마·구글 로그인(서버 리다이렉트)·가구(household) 모델·JWT `aud='fridge'`. AD 계정/토큰과 섞이지 않음
-  - 가구 단위 격리(`HouseholdGuard`가 모든 리소스 컨트롤러에 기본 적용), 초대 코드로 가족 합류, 1인 1가구
-  - env 4종(`.env.production`에 필요): `FRIDGE_GOOGLE_CLIENT_ID`, `FRIDGE_GOOGLE_CLIENT_SECRET`, `FRIDGE_OAUTH_CALLBACK_BASE`(`https://fridge.holyseed.p-e.kr/api/fridge`), `FRIDGE_FRONT_URL`(`https://fridge.holyseed.p-e.kr`)
-  - MCP: `POST /api/fridge/mcp/:token`(stateless, URL 토큰 인증) — 삭제 계열을 뺀 25개 도구(조회·일정·재료·장보기·자주 사는 것·구성원 라벨·가구 설정). 토큰은 설정 화면 "Claude 연결"에서 발급(`fridge.mcp_tokens`, synchronize로 생성). 구현 `fridge/mcp/`
-  - `fridge` 스키마는 TypeORM synchronize가 만들어주지 않아 마이그레이션 `CreateFridgeSchema`로 생성 (deploy-backend가 `migration:run` 실행)
 - **공유 모듈**: `src/shared/` - 파일 업로드, 헬스체크, 주소 검색
 
 **개발 환경:**
@@ -127,7 +110,7 @@ holyseed/
 | 린트    | `npm run lint`      |
 | 테스트   | `npm run test`      |
 
-루트에서: `yarn dev:back`, `yarn dev:ad-native`, `yarn typecheck:ad-native`, `yarn dev:fridge`, `yarn build:fridge`, `yarn typecheck:fridge`
+루트에서: `yarn dev:back`, `yarn dev:ad-native`, `yarn typecheck:ad-native`
 
 ---
 

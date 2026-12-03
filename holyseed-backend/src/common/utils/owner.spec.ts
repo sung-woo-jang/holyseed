@@ -10,8 +10,8 @@ describe('owner', () => {
     expect(isOwner({ userId: 2, aud: 'ad' }, e)).toBe(false);
   });
 
-  it('다른 프로젝트(wedding·fridge) 토큰은 계정 번호가 같아도 거부', () => {
-    expect(isOwner({ userId: 1, aud: 'fridge' }, env({ OWNER_USER_ID: '1' }))).toBe(false);
+  it('다른 프로젝트(wedding) 토큰은 계정 번호가 같아도 거부', () => {
+    expect(isOwner({ userId: 1, aud: 'wedding' }, env({ OWNER_USER_ID: '1' }))).toBe(false);
     expect(isOwner({ userId: 1 }, env({ OWNER_USER_ID: '1' }))).toBe(false);
   });
 

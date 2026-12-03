@@ -26,4 +26,6 @@ jobs:
       - name: Verify Nginx status
         run: |
           sleep 2
-          curl -f https://ad.holyseed.p-e.kr/health || exit 1
+          # ad 도메인의 /health는 SPA 폴백(HTML 200)이라 백엔드 확인이 안 됨 → 인증 필요 API가 401을 주는지로 nginx→백엔드 경로를 확인
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://ad.holyseed.p-e.kr/api/ad/users/me)
+          [ "$code" = "401" ] || { echo "unexpected status: $code"; exit 1; }

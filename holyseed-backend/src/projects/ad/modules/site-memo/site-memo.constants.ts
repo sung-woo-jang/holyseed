@@ -1,18 +1,4 @@
-import { MaterialStatus, SiteWorkType } from './entities';
-
-export const STATUS_LABEL: Record<MaterialStatus, string> = {
-  [MaterialStatus.NEW]: '미개봉',
-  [MaterialStatus.IN_USE]: '사용 중',
-  [MaterialStatus.LEFTOVER]: '잔량',
-  [MaterialStatus.DAMAGED]: '불량·파손',
-};
-
-export const STATUS_ORDER: MaterialStatus[] = [
-  MaterialStatus.NEW,
-  MaterialStatus.IN_USE,
-  MaterialStatus.LEFTOVER,
-  MaterialStatus.DAMAGED,
-];
+import { SiteWorkType } from './entities';
 
 export const WORK_TYPE_LABEL: Record<SiteWorkType, string> = {
   [SiteWorkType.ROOF]: '옥상방수',

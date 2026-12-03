@@ -88,9 +88,6 @@ export default function SiteListScreen() {
                 <Text style={{ color: theme.textMuted, fontSize: 12.5, marginTop: 6 }}>
                   구역 {s.zoneCount} · 자재 {s.materialCount}줄
                 </Text>
-                {s.damagedCount > 0 && (
-                  <Text style={{ color: theme.danger, fontSize: 12.5, fontWeight: '700', marginTop: 4 }}>▲ 불량·파손 {s.damagedCount}</Text>
-                )}
                 <Text style={{ color: theme.textMuted, fontSize: 11.5, marginTop: 4 }}>{timeLabel(s.lastActivityAt)} 수정</Text>
               </Pressable>
             ))}

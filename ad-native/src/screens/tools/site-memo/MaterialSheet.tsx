@@ -4,8 +4,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Button from '../../../components/ui/Button';
 import SheetModal from '../../../components/sheets/SheetModal';
-import { siteMemoApi, type Material, type MaterialStatus, type SitePhoto, type SiteWorkType } from '../../../api/site-memo';
-import { STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, UNITS, qtyText } from '../../../lib/site-memo';
+import { siteMemoApi, type Material, type SitePhoto, type SiteWorkType } from '../../../api/site-memo';
+import { UNITS, parseQty, qtyText } from '../../../lib/site-memo';
 import { invalidateSiteMemo } from '../../../queries/site-memo-cache';
 import { getErrorMessage } from '../../../lib/error';
 import { useTheme } from '../../../lib/theme';
@@ -17,16 +17,18 @@ interface Props {
   zoneName: string;
   workType: SiteWorkType;
   siblings: { id: number; name: string }[];
-  /** 있으면 수정, 없으면 추가 */
+  /** 있으면 정보 수정(수량은 사용·입고 시트에서), 없으면 추가 */
   material?: Material | null;
   /** 추가 모드에서 처음 선택해 둘 이름 */
   initialName?: string;
   onToast: (text: string) => void;
+  /** 수정 모드에서 '자재 삭제'를 누르면 호출 (확인창은 부모가 띄움) */
+  onRequestDelete?: (m: Material) => void;
 }
 
 const MAX_PHOTOS = 10;
 
-export default function MaterialSheet({ visible, onClose, zoneId, zoneName, workType, siblings, material, initialName, onToast }: Props) {
+export default function MaterialSheet({ visible, onClose, zoneId, zoneName, workType, siblings, material, initialName, onToast, onRequestDelete }: Props) {
   const theme = useTheme();
   const qc = useQueryClient();
   const editing = !!material;
@@ -35,7 +37,6 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
   const [spec, setSpec] = useState('');
   const [qty, setQty] = useState('1');
   const [unit, setUnit] = useState('통');
-  const [status, setStatus] = useState<MaterialStatus>('NEW');
   const [memo, setMemo] = useState('');
   const [photos, setPhotos] = useState<SitePhoto[]>([]);
   const [targetZone, setTargetZone] = useState(zoneId);
@@ -53,9 +54,8 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
     if (material) {
       setName(material.name);
       setSpec(material.spec ?? '');
-      setQty(qtyText(material.quantity));
+      setQty(qtyText(material.unused));
       setUnit(material.unit);
-      setStatus(material.status);
       setMemo(material.memo ?? '');
       setPhotos(material.photos ?? []);
     } else {
@@ -63,7 +63,6 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
       setSpec('');
       setQty('1');
       setUnit('통');
-      setStatus('NEW');
       setMemo('');
       setPhotos([]);
     }
@@ -75,8 +74,7 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
   }
 
   function step(delta: number) {
-    const n = Number(qty.replace(/[^0-9.]/g, '')) || 0;
-    setQty(qtyText(Math.max(0, n + delta)));
+    setQty(qtyText(Math.max(0, parseQty(qty) + delta)));
   }
 
   async function pickPhotos(fromCamera: boolean) {
@@ -113,19 +111,18 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
 
   const save = useMutation({
     mutationFn: async (keepOpen: boolean) => {
-      const quantity = Number(qty.replace(/[^0-9.]/g, '')) || 0;
-      const base = { name: name.trim(), spec: spec.trim(), quantity, unit: unit.trim() || '개', status, memo: memo.trim(), photos };
+      const base = { name: name.trim(), spec: spec.trim(), unit: unit.trim() || '개', memo: memo.trim(), photos };
       if (material) {
         await siteMemoApi.updateMaterial(material.id, { ...base, spec: base.spec || null, memo: base.memo || null, zoneId: targetZone });
       } else {
-        await siteMemoApi.createMaterial({ ...base, zoneId });
+        await siteMemoApi.createMaterial({ ...base, quantity: parseQty(qty), zoneId });
       }
       return keepOpen;
     },
     onSuccess: async (keepOpen) => {
       await invalidateSiteMemo(qc);
       if (keepOpen) {
-        // 같은 자재를 상태만 바꿔 연달아 넣는 경우를 위해 자재·단위·상태는 남기고 수량·사진·메모만 비운다
+        // 같은 자재를 구역만 바꿔 연달아 넣는 경우를 위해 자재·단위는 남기고 수량·사진·메모만 비운다
         setQty('1');
         setPhotos([]);
         setMemo('');
@@ -152,7 +149,7 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
     <SheetModal
       visible={visible}
       onClose={onClose}
-      header={`${editing ? '자재 수정' : '자재 추가'} · ${zoneName}`}
+      header={`${editing ? '자재 정보 수정' : '자재 등록'} · ${zoneName}`}
       cta={
         <View style={{ gap: 8 }}>
           {error ? <Text style={{ color: theme.danger, fontSize: 12.5, textAlign: 'center' }}>{error}</Text> : null}
@@ -205,23 +202,29 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
         maxLength={100}
       />
 
-      <Text style={[styles.label, { color: theme.textMuted, marginTop: 18 }]}>수량 · 단위</Text>
-      <View style={styles.qtyRow}>
-        <Pressable onPress={() => step(-1)} style={[styles.stepBtn, bigBtn]}>
-          <Text style={[styles.stepText, { color: theme.text }]}>−</Text>
-        </Pressable>
-        <TextInput
-          style={[styles.qtyInput, { backgroundColor: theme.bg, color: theme.text }]}
-          value={qty}
-          onChangeText={setQty}
-          keyboardType="decimal-pad"
-          selectTextOnFocus
-        />
-        <Pressable onPress={() => step(1)} style={[styles.stepBtn, bigBtn]}>
-          <Text style={[styles.stepText, { color: theme.text }]}>+</Text>
-        </Pressable>
-      </View>
-      <View style={[styles.chips, { marginTop: 10 }]}>
+      {!editing ? (
+        <>
+          <Text style={[styles.label, { color: theme.textMuted, marginTop: 18 }]}>처음 들어온 수량 · 단위</Text>
+          <View style={styles.qtyRow}>
+            <Pressable onPress={() => step(-1)} style={[styles.stepBtn, bigBtn]}>
+              <Text style={[styles.stepText, { color: theme.text }]}>−</Text>
+            </Pressable>
+            <TextInput
+              style={[styles.qtyInput, { backgroundColor: theme.bg, color: theme.text }]}
+              value={qty}
+              onChangeText={setQty}
+              keyboardType="decimal-pad"
+              selectTextOnFocus
+            />
+            <Pressable onPress={() => step(1)} style={[styles.stepBtn, bigBtn]}>
+              <Text style={[styles.stepText, { color: theme.text }]}>+</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : (
+        <Text style={[styles.label, { color: theme.textMuted, marginTop: 18 }]}>단위</Text>
+      )}
+      <View style={[styles.chips, { marginTop: editing ? 0 : 10 }]}>
         {UNITS.map((u) => {
           const active = unit === u;
           return (
@@ -231,23 +234,6 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
               style={[styles.unitChip, { backgroundColor: active ? theme.text : theme.bg }]}
             >
               <Text style={{ color: active ? theme.card : theme.text, fontSize: 14, fontWeight: '700' }}>{u}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <Text style={[styles.label, { color: theme.textMuted, marginTop: 18 }]}>상태</Text>
-      <View style={styles.statusGrid}>
-        {STATUS_ORDER.map((s) => {
-          const active = status === s;
-          const c = STATUS_COLOR[s];
-          return (
-            <Pressable
-              key={s}
-              onPress={() => setStatus(s)}
-              style={[styles.statusBtn, { backgroundColor: active ? c.bg : theme.bg, borderColor: active ? c.fg : 'transparent' }]}
-            >
-              <Text style={{ color: active ? c.fg : theme.textMuted, fontSize: 15, fontWeight: '800' }}>{active ? '✓ ' : ''}{STATUS_LABEL[s]}</Text>
             </Pressable>
           );
         })}
@@ -300,6 +286,14 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
           </View>
         </>
       )}
+
+      {editing && onRequestDelete && material && (
+        <View style={{ marginTop: 22 }}>
+          <Button display="full" size="medium" type="danger" style="weak" onPress={() => onRequestDelete(material)}>
+            자재 삭제
+          </Button>
+        </View>
+      )}
     </SheetModal>
   );
 }
@@ -314,8 +308,6 @@ const styles = StyleSheet.create({
   stepBtn: { width: 64, height: 56, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   stepText: { fontSize: 28, fontWeight: '700', lineHeight: 32 },
   qtyInput: { flex: 1, height: 56, borderRadius: 14, textAlign: 'center', fontSize: 24, fontWeight: '800' },
-  statusGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  statusBtn: { width: '48%', height: 56, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   photoBox: { width: 64, height: 64, borderRadius: 12, borderWidth: 1, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center' },
   photoX: { position: 'absolute', top: -4, right: -4, width: 20, height: 20, borderRadius: 10, backgroundColor: 'rgba(25,31,40,0.85)', alignItems: 'center', justifyContent: 'center' },
 });

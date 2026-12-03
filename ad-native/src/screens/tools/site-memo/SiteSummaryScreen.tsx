@@ -10,7 +10,7 @@ import EmptyState from '../../../components/common/EmptyState';
 import QueryError from '../../../components/common/QueryError';
 import AppToast from '../../../components/common/AppToast';
 import { siteMemoApi } from '../../../api/site-memo';
-import { STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, WORK_TYPE_LABEL, qtyText } from '../../../lib/site-memo';
+import { WORK_TYPE_LABEL, qtyText } from '../../../lib/site-memo';
 import { useTheme } from '../../../lib/theme';
 import { TE } from '../../../lib/toss-emoji';
 import type { ToolsStackParamList } from '../../../navigation/ToolsStack';
@@ -35,7 +35,7 @@ export default function SiteSummaryScreen() {
   if (q.isLoading) return <View style={[styles.center, { backgroundColor: theme.bg }]}><Loader color={theme.brand} /></View>;
   if (q.isError || !q.data) return <QueryError onRetry={() => q.refetch()} />;
 
-  const { site, items, damaged, zoneTotals } = q.data;
+  const { site, items, finished, zoneTotals } = q.data;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -45,14 +45,12 @@ export default function SiteSummaryScreen() {
           <Text style={{ color: theme.textMuted, fontSize: 12.5, marginTop: 4 }}>{WORK_TYPE_LABEL[site.workType]} · 구역 {zoneTotals.length}</Text>
         </View>
 
-        {damaged.length > 0 && (
-          <View style={[styles.alert, { backgroundColor: STATUS_COLOR.DAMAGED.bg }]}>
-            <Text style={{ color: STATUS_COLOR.DAMAGED.fg, fontSize: 14, fontWeight: '800' }}>▲ 불량·파손 {damaged.length}건</Text>
-            {damaged.map((d, i) => (
-              <Text key={i} style={{ color: STATUS_COLOR.DAMAGED.fg, fontSize: 13, marginTop: 4 }}>
-                {d.name} {qtyText(d.quantity)}{d.unit} · {d.zoneName}{d.memo ? ` · ${d.memo}` : ''}
-              </Text>
-            ))}
+        {finished.length > 0 && (
+          <View style={[styles.note, { backgroundColor: theme.card }]}>
+            <Text style={{ color: theme.text, fontSize: 14, fontWeight: '800' }}>다 쓴 것 {finished.length}개</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 13, marginTop: 4 }}>
+              {finished.map((f) => `${f.name} ${qtyText(f.used)}${f.unit}`).join(' · ')}
+            </Text>
           </View>
         )}
 
@@ -62,24 +60,25 @@ export default function SiteSummaryScreen() {
           <View style={{ paddingHorizontal: 20, paddingTop: 14, gap: 10 }}>
             {items.map((it) => (
               <View key={`${it.name}-${it.unit}`} style={[styles.card, { backgroundColor: theme.card }]}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '800', flexShrink: 1 }}>{it.name}</Text>
-                  <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800' }}>{qtyText(it.total)}{it.unit}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-                  {STATUS_ORDER.filter((s) => it.byStatus[s] > 0).map((s) => (
-                    <View key={s} style={{ backgroundColor: STATUS_COLOR[s].bg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
-                      <Text style={{ color: STATUS_COLOR[s].fg, fontSize: 12, fontWeight: '800' }}>
-                        {STATUS_LABEL[s]} {qtyText(it.byStatus[s])}
+                <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '800' }}>{it.name}</Text>
+                <View style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
+                  {[
+                    ['미사용', it.unused],
+                    ['사용', it.used],
+                    ['총', it.total],
+                  ].map(([label, v]) => (
+                    <View key={label as string} style={[styles.cell, { backgroundColor: theme.bg }]}>
+                      <Text style={{ color: theme.textMuted, fontSize: 11.5, fontWeight: '600' }}>{label}</Text>
+                      <Text style={{ color: label === '미사용' ? theme.brand : theme.text, fontSize: 17, fontWeight: '800', marginTop: 2 }}>
+                        {qtyText(v as number)}
+                        <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.textMuted }}> {it.unit}</Text>
                       </Text>
                     </View>
                   ))}
                 </View>
                 {it.zones.length > 0 && (
-                  <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 8, lineHeight: 17 }}>
-                    {it.zones
-                      .map((z) => `${z.zoneName} ${qtyText(STATUS_ORDER.reduce((a, s) => a + z.byStatus[s], 0))}`)
-                      .join(' | ')}
+                  <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
+                    {'구역별 미사용  ' + it.zones.map((z) => `${z.zoneName} ${qtyText(z.unused)}`).join(' | ')}
                   </Text>
                 )}
               </View>
@@ -100,7 +99,8 @@ export default function SiteSummaryScreen() {
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  alert: { marginHorizontal: 20, marginTop: 14, borderRadius: 14, padding: 14 },
+  note: { marginHorizontal: 20, marginTop: 14, borderRadius: 14, padding: 14 },
+  cell: { flex: 1, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 },
   card: { borderRadius: 16, padding: 16 },
   footer: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 },
 });

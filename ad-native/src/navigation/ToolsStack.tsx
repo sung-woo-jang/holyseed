@@ -5,6 +5,7 @@ import FilmProjectScreen from '../screens/tools/film/FilmProjectScreen';
 import SiteListScreen from '../screens/tools/site-memo/SiteListScreen';
 import SiteDetailScreen from '../screens/tools/site-memo/SiteDetailScreen';
 import ZoneScreen from '../screens/tools/site-memo/ZoneScreen';
+import UsageHistoryScreen from '../screens/tools/site-memo/UsageHistoryScreen';
 import SiteSummaryScreen from '../screens/tools/site-memo/SiteSummaryScreen';
 import PresetsScreen from '../screens/tools/site-memo/PresetsScreen';
 import TextButton from '../components/ui/TextButton';
@@ -17,6 +18,7 @@ export type ToolsStackParamList = {
   SiteDetail: { id: number };
   Zone: { id: number };
   SiteSummary: { id: number };
+  SiteUsages: { materialId?: number; zoneId?: number; title: string };
   SitePresets: undefined;
 };
 
@@ -39,6 +41,7 @@ export default function ToolsStack() {
       <Stack.Screen name="SiteDetail" component={SiteDetailScreen} options={{ title: '' }} />
       <Stack.Screen name="Zone" component={ZoneScreen} options={{ title: '' }} />
       <Stack.Screen name="SiteSummary" component={SiteSummaryScreen} options={{ title: '현장 요약' }} />
+      <Stack.Screen name="SiteUsages" component={UsageHistoryScreen} options={{ title: '사용 기록' }} />
       <Stack.Screen name="SitePresets" component={PresetsScreen} options={{ title: '자재 목록 관리' }} />
     </Stack.Navigator>
   );

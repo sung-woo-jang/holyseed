@@ -10,11 +10,12 @@ import {
   IsString,
   Max,
   MaxLength,
+  Matches,
   Min,
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
-import { MaterialStatus, SiteStatus, SiteWorkType } from '../entities';
+import { SiteStatus, SiteWorkType } from '../entities';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -102,9 +103,6 @@ export class CreateMaterialDto {
   @ApiPropertyOptional({ example: '통' }) @IsOptional() @IsString() @MaxLength(10) @Transform(trim)
   unit?: string;
 
-  @ApiPropertyOptional({ enum: MaterialStatus }) @IsOptional() @IsEnum(MaterialStatus)
-  status?: MaterialStatus;
-
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) @Transform(trim)
   memo?: string;
 
@@ -130,15 +128,32 @@ export class UpdateMaterialDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(10) @Transform(trim)
   unit?: string;
 
-  @ApiPropertyOptional({ enum: MaterialStatus }) @IsOptional() @IsEnum(MaterialStatus)
-  status?: MaterialStatus;
-
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) @Transform(trim)
   memo?: string | null;
 
   @ApiPropertyOptional({ type: [PhotoDto] })
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PhotoDto)
   photos?: PhotoDto[];
+}
+
+export class UsageDto {
+  @ApiProperty({ example: 3, description: '쓴(들어온) 수량 — 0보다 커야 함' })
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(100000)
+  amount: number;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) @Transform(trim)
+  memo?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-03', description: '쓴 날 (기본: 오늘)' })
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '날짜는 YYYY-MM-DD 형식이어야 합니다.' })
+  usedOn?: string;
+}
+
+export class UsagesQueryDto {
+  @ApiPropertyOptional() @IsOptional() @IsInt() materialId?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() zoneId?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() siteId?: number;
+  @ApiPropertyOptional({ example: 100 }) @IsOptional() @IsInt() @Min(1) @Max(300) limit?: number;
 }
 
 export class CreatePresetDto {

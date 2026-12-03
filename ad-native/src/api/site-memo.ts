@@ -2,15 +2,13 @@ import { api } from '../lib/api';
 
 export type SiteWorkType = 'ROOF' | 'PARKING' | 'ETC';
 export type SiteStatus = 'ACTIVE' | 'DONE';
-export type MaterialStatus = 'NEW' | 'IN_USE' | 'LEFTOVER' | 'DAMAGED';
+export type UsageKind = 'USE' | 'RESTOCK' | 'ADJUST';
 
 export interface SitePhoto {
   filename: string;
   path: string;
   url: string;
 }
-
-export type StatusCounts = Record<MaterialStatus, number>;
 
 export interface Site {
   id: number;
@@ -25,7 +23,6 @@ export interface Site {
 export interface SiteListItem extends Site {
   zoneCount: number;
   materialCount: number;
-  damagedCount: number;
   lastActivityAt: string;
 }
 
@@ -39,8 +36,9 @@ export interface Zone {
 }
 
 export interface ZoneListItem extends Zone {
-  counts: StatusCounts;
   materialCount: number;
+  /** 미사용이 0인 자재 줄 수 */
+  emptyCount: number;
 }
 
 export interface Material {
@@ -48,12 +46,38 @@ export interface Material {
   zoneId: number;
   name: string;
   spec: string | null;
+  /** 미사용 (= unused) */
   quantity: number;
   unit: string;
-  status: MaterialStatus;
   memo: string | null;
   photos: SitePhoto[];
   updatedAt: string;
+  initialQuantity: number;
+  unused: number;
+  used: number;
+  /** 총 = 미사용 + 사용 */
+  total: number;
+}
+
+export interface Usage {
+  id: number;
+  materialId: number;
+  kind: UsageKind;
+  amount: number;
+  afterQuantity: number;
+  memo: string | null;
+  usedOn: string;
+  createdAt: string;
+  materialName: string;
+  unit: string;
+  zoneId: number;
+  zoneName: string;
+}
+
+export interface UsageInput {
+  amount: number;
+  memo?: string;
+  usedOn?: string;
 }
 
 export interface Preset {
@@ -70,11 +94,13 @@ export interface SiteSummary {
   items: {
     name: string;
     unit: string;
+    unused: number;
+    used: number;
     total: number;
-    byStatus: StatusCounts;
-    zones: { zoneId: number; zoneName: string; byStatus: StatusCounts }[];
+    zones: { zoneId: number; zoneName: string; unused: number; used: number; total: number }[];
   }[];
-  damaged: { name: string; quantity: number; unit: string; zoneId: number; zoneName: string; memo: string | null }[];
+  /** 다 쓴 것: 미사용 0이고 사용 기록이 있는 자재 */
+  finished: { name: string; unit: string; used: number }[];
   zoneTotals: { zoneId: number; name: string; count: number }[];
   text: string;
 }
@@ -83,9 +109,9 @@ export interface MaterialInput {
   zoneId: number;
   name: string;
   spec?: string;
+  /** 처음 들어온 총 개수 */
   quantity?: number;
   unit?: string;
-  status?: MaterialStatus;
   memo?: string;
   photos?: SitePhoto[];
 }
@@ -113,8 +139,15 @@ export const siteMemoApi = {
   deleteZone: (id: number) => api.post(`/site-memo/zones/${id}/delete`).then((r) => r.data),
 
   createMaterial: (dto: MaterialInput) => api.post<Material>('/site-memo/materials/create', dto).then((r) => r.data),
-  updateMaterial: (id: number, dto: Partial<Omit<MaterialInput, 'spec' | 'memo'>> & { spec?: string | null; memo?: string | null }) =>
+  updateMaterial: (id: number, dto: Partial<Omit<MaterialInput, 'spec' | 'memo' | 'quantity'>> & { spec?: string | null; memo?: string | null }) =>
     api.post<Material>(`/site-memo/materials/${id}/update`, dto).then((r) => r.data),
+  useMaterial: (id: number, dto: UsageInput) =>
+    api.post<{ material: Material; usage: Usage }>(`/site-memo/materials/${id}/use`, dto).then((r) => r.data),
+  restockMaterial: (id: number, dto: UsageInput) =>
+    api.post<{ material: Material; usage: Usage }>(`/site-memo/materials/${id}/restock`, dto).then((r) => r.data),
+  usages: (scope: { materialId?: number; zoneId?: number; siteId?: number }, limit = 100) =>
+    api.post<Usage[]>('/site-memo/usages', { ...scope, limit }).then((r) => r.data),
+  undoUsage: (id: number) => api.post<{ material: Material }>(`/site-memo/usages/${id}/undo`).then((r) => r.data),
   deleteMaterial: (id: number) => api.post(`/site-memo/materials/${id}/delete`).then((r) => r.data),
 
   presets: () => api.get<Preset[]>('/site-memo/presets').then((r) => r.data),

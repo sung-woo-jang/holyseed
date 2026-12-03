@@ -12,7 +12,7 @@ import QueryError from '../../../components/common/QueryError';
 import ConfirmDialog from '../../../components/common/ConfirmDialog';
 import SheetModal from '../../../components/sheets/SheetModal';
 import { siteMemoApi, type SiteWorkType } from '../../../api/site-memo';
-import { STATUS_COLOR, STATUS_ORDER, STATUS_LABEL, WORK_TYPES, WORK_TYPE_LABEL } from '../../../lib/site-memo';
+import { WORK_TYPES, WORK_TYPE_LABEL } from '../../../lib/site-memo';
 import { invalidateSiteMemo } from '../../../queries/site-memo-cache';
 import { getErrorMessage } from '../../../lib/error';
 import { useTheme } from '../../../lib/theme';
@@ -132,19 +132,10 @@ export default function SiteDetailScreen() {
               >
                 <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>{z.name} ›</Text>
                 <Text style={{ color: theme.textMuted, fontSize: 12.5, marginTop: 6 }}>
-                  {z.materialCount === 0 ? '아직 자재가 없어요' : `자재 ${z.materialCount}줄`}
+                  {z.materialCount === 0
+                    ? '아직 자재가 없어요'
+                    : `자재 ${z.materialCount}줄${z.emptyCount > 0 ? ` · 다 쓴 것 ${z.emptyCount}` : ''}`}
                 </Text>
-                {z.materialCount > 0 && (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-                    {STATUS_ORDER.filter((s) => z.counts[s] > 0).map((s) => (
-                      <View key={s} style={{ backgroundColor: STATUS_COLOR[s].bg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
-                        <Text style={{ color: STATUS_COLOR[s].fg, fontSize: 12, fontWeight: '800' }}>
-                          {s === 'DAMAGED' ? '▲ ' : ''}{STATUS_LABEL[s]} {z.counts[s]}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                )}
               </Pressable>
             ))}
           </View>

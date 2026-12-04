@@ -18,6 +18,7 @@ import { WorklogModule } from './modules/worklog/worklog.module';
 import { ExpenseModule } from './modules/expense/expense.module';
 import { SpacexModule } from './modules/spacex/spacex.module';
 import { SiteMemoModule } from './modules/site-memo/site-memo.module';
+import { YtdlModule } from './modules/ytdl/ytdl.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { SiteMemoModule } from './modules/site-memo/site-memo.module';
     ExpenseModule,
     SpacexModule,
     SiteMemoModule,
+    YtdlModule,
   ],
 })
 export class AdModule {}

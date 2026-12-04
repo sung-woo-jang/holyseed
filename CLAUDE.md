@@ -48,6 +48,7 @@ holyseed/
 ### 1-1. dashboard (다목적 대시보드)
 
 - Vite 6 + React 19 + TypeScript, 개발 서버 localhost:3700. 소유자 전용 — AD 이메일 로그인(`/api/ad/auth/login`) 후 `isOwner`가 아니면 접근 거부
+- 도구: **유튜브 받기**(`src/tools/youtube-download`) — 백엔드 `ad/modules/ytdl/`(`/api/ad/ytdl/*`, 소유자 전용)가 `yt-dlp`·`ffmpeg`(둘 다 `/opt/homebrew/bin`, arm64 brew로 설치 — `/usr/local`의 brew는 Intel Tier3라 쓰지 말 것)를 실행. 받은 파일은 `~/ytdl-downloads/`에 1시간 보관 후 삭제. 유튜브 변경으로 깨지면 `/opt/homebrew/bin/brew upgrade yt-dlp`
 - 잡기능은 `src/tools/<이름>/index.tsx`에서 `Tool`을 default export하고 `src/tools/registry.ts`의 `TOOLS`에 한 줄 추가
 - 배포: master push 시 `deploy-dashboard.yml`이 이 저장소 경로에서 `npm ci && npm run build`, nginx가 `dashboard/dist`를 직접 서빙(`/api`는 8000 프록시, 같은 오리진). VR·라오어(8001)를 쓰는 도구를 넣을 땐 nginx에 `/api/ad/vr`·`/api/laofus` → 8001 location 추가 필요
 

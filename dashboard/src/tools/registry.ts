@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import example from './example'
+import youtubeDownload from './youtube-download'
 
 /**
  * 잡기능(도구) 등록부.
@@ -14,6 +14,6 @@ export interface Tool {
   component: ComponentType
 }
 
-export const TOOLS: Tool[] = [example]
+export const TOOLS: Tool[] = [youtubeDownload]
 
 export const findTool = (id: string) => TOOLS.find((t) => t.id === id)

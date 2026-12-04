@@ -8,9 +8,9 @@ import {
 } from '@nestjs/common';
 import { ChildProcess, spawn } from 'child_process';
 import { randomBytes, randomUUID } from 'crypto';
-import { promises as fs } from 'fs';
+import { promises as fs, writeFileSync } from 'fs';
 import { homedir } from 'os';
-import { basename, join, resolve, sep } from 'path';
+import { basename, dirname, join, resolve, sep } from 'path';
 
 export type JobKind = 'video' | 'audio';
 export type JobStatus = 'queued' | 'running' | 'done' | 'error';
@@ -45,10 +45,15 @@ const MAX_ACTIVE_JOBS = 2;
 const MAX_DURATION_SEC = 3 * 60 * 60;
 const MAX_FILESIZE = '2G';
 const JOB_TIMEOUT_MS = 30 * 60 * 1000;
+const ORPHAN_AFTER_MS = JOB_TIMEOUT_MS + 5 * 60 * 1000;
 const INFO_TIMEOUT_MS = 30 * 1000;
 const FILE_TTL_MS = 60 * 60 * 1000;
 const TICKET_TTL_MS = 60 * 1000;
 const CLEAN_INTERVAL_MS = 10 * 60 * 1000;
+const TICKET_DIR = '_tickets';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TOKEN_RE = /^[0-9a-f]{48}$/;
 
 /** URL이 유튜브 영상 주소인지 확인하고 정규화한 문자열을 돌려준다. 아니면 BadRequest */
 export function normalizeYoutubeUrl(raw: string): string {
@@ -100,6 +105,10 @@ export function buildDownloadArgs(opts: {
   return args;
 }
 
+/**
+ * holyseed-backend는 pm2 클러스터(프로세스 여러 개)라서 요청마다 다른 프로세스가 받는다.
+ * 그래서 작업 상태와 다운로드 티켓은 메모리가 아니라 디스크(작업 폴더의 job.json, _tickets/)에 둔다.
+ */
 @Injectable()
 export class YtdlService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(YtdlService.name);
@@ -107,24 +116,34 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
   private readonly ffmpeg = process.env.FFMPEG_BIN || '/opt/homebrew/bin/ffmpeg';
   readonly dir = resolve(process.env.YTDL_DIR || join(homedir(), 'ytdl-downloads'));
 
-  private jobs = new Map<string, YtdlJob>();
+  /** 이 프로세스가 직접 돌리는 작업 (종료 시 정리용) */
   private procs = new Map<string, ChildProcess>();
-  private tickets = new Map<string, { jobId: string; expires: number }>();
+  private local = new Map<string, YtdlJob>();
   private timer?: NodeJS.Timeout;
 
   async onModuleInit() {
-    await fs.mkdir(this.dir, { recursive: true });
-    // 재시작 전에 남은 파일은 작업 기록이 없으니 모두 정리
-    for (const name of await fs.readdir(this.dir)) {
-      await fs.rm(join(this.dir, name), { recursive: true, force: true });
-    }
+    await fs.mkdir(join(this.dir, TICKET_DIR), { recursive: true });
+    await this.cleanup();
     this.timer = setInterval(() => void this.cleanup(), CLEAN_INTERVAL_MS);
     this.timer.unref();
   }
 
   onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
-    for (const p of this.procs.values()) p.kill('SIGKILL');
+    for (const [id, p] of this.procs) {
+      p.kill('SIGKILL');
+      const job = this.local.get(id);
+      if (job && (job.status === 'queued' || job.status === 'running')) {
+        job.status = 'error';
+        job.error = '서버가 재시작돼서 중단됐어요.';
+        job.finishedAt = Date.now();
+        try {
+          writeFileSync(this.jobFile(id), JSON.stringify(job));
+        } catch {
+          /* 종료 중이라 무시 */
+        }
+      }
+    }
   }
 
   async info(rawUrl: string): Promise<YtdlInfo> {
@@ -152,61 +171,108 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  start(userId: number, rawUrl: string, kind: JobKind, height?: number): YtdlJob {
+  async start(userId: number, rawUrl: string, kind: JobKind, height?: number): Promise<YtdlJob> {
     const url = normalizeYoutubeUrl(rawUrl);
-    const active = [...this.jobs.values()].filter((j) => j.status === 'queued' || j.status === 'running').length;
+    const now = Date.now();
+    const active = (await this.listJobs()).filter(
+      (j) => (j.status === 'queued' || j.status === 'running') && now - j.createdAt < ORPHAN_AFTER_MS,
+    ).length;
     if (active >= MAX_ACTIVE_JOBS) {
       throw new BadRequestException('지금 받는 작업이 많아요. 끝난 뒤에 다시 시도해주세요.');
     }
 
     const id = randomUUID();
-    const job: YtdlJob = { id, userId, kind, status: 'queued', progress: 0, createdAt: Date.now() };
-    this.jobs.set(id, job);
+    const job: YtdlJob = { id, userId, kind, status: 'queued', progress: 0, createdAt: now };
+    await fs.mkdir(join(this.dir, id), { recursive: true });
+    await this.writeJob(job);
+    this.local.set(id, job);
     void this.run(job, url, height);
     return job;
   }
 
-  status(userId: number, id: string): YtdlJob {
+  async status(userId: number, id: string): Promise<YtdlJob> {
     return this.own(userId, id);
   }
 
-  issueTicket(userId: number, id: string): string {
-    const job = this.own(userId, id);
+  async issueTicket(userId: number, id: string): Promise<string> {
+    const job = await this.own(userId, id);
     if (job.status !== 'done') throw new BadRequestException('아직 받을 수 있는 상태가 아니에요.');
     const token = randomBytes(24).toString('hex');
-    this.tickets.set(token, { jobId: id, expires: Date.now() + TICKET_TTL_MS });
+    await fs.writeFile(this.ticketFile(token), JSON.stringify({ jobId: id, expires: Date.now() + TICKET_TTL_MS }));
     return token;
   }
 
-  /** 티켓은 한 번만 쓸 수 있다 */
-  redeemTicket(token: string): { path: string; name: string } {
-    const t = this.tickets.get(token);
-    this.tickets.delete(token);
+  /** 티켓은 한 번만 쓸 수 있다 (파일 이름을 바꿔 선점하므로 프로세스가 달라도 한 번만 성공) */
+  async redeemTicket(token: string): Promise<{ path: string; name: string }> {
+    if (!TOKEN_RE.test(token)) throw new NotFoundException('링크가 만료됐어요.');
+    const file = this.ticketFile(token);
+    const claimed = `${file}.used`;
+    try {
+      await fs.rename(file, claimed);
+    } catch {
+      throw new NotFoundException('링크가 만료됐어요.');
+    }
+    let t: { jobId: string; expires: number };
+    try {
+      t = JSON.parse(await fs.readFile(claimed, 'utf8'));
+    } finally {
+      await fs.rm(claimed, { force: true });
+    }
     if (!t || t.expires < Date.now()) throw new NotFoundException('링크가 만료됐어요.');
-    const job = this.jobs.get(t.jobId);
+    const job = await this.readJob(t.jobId);
     if (!job?.filePath || !job.fileName) throw new NotFoundException('파일이 없어요.');
-    const root = this.dir + sep;
-    if (!resolve(job.filePath).startsWith(root)) throw new NotFoundException('파일이 없어요.');
+    if (!resolve(job.filePath).startsWith(this.dir + sep)) throw new NotFoundException('파일이 없어요.');
     return { path: job.filePath, name: job.fileName };
   }
 
-  private own(userId: number, id: string): YtdlJob {
-    const job = this.jobs.get(id);
+  private jobFile(id: string) {
+    return join(this.dir, id, 'job.json');
+  }
+
+  private ticketFile(token: string) {
+    return join(this.dir, TICKET_DIR, token);
+  }
+
+  private async writeJob(job: YtdlJob) {
+    const file = this.jobFile(job.id);
+    const tmp = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(job));
+    await fs.rename(tmp, file);
+  }
+
+  private async readJob(id: string): Promise<YtdlJob | null> {
+    if (!UUID_RE.test(id)) return null;
+    try {
+      return JSON.parse(await fs.readFile(this.jobFile(id), 'utf8')) as YtdlJob;
+    } catch {
+      return null;
+    }
+  }
+
+  private async listJobs(): Promise<YtdlJob[]> {
+    const names = await fs.readdir(this.dir).catch(() => [] as string[]);
+    const jobs = await Promise.all(names.filter((n) => UUID_RE.test(n)).map((n) => this.readJob(n)));
+    return jobs.filter((j): j is YtdlJob => j !== null);
+  }
+
+  private async own(userId: number, id: string): Promise<YtdlJob> {
+    const job = await this.readJob(id);
     if (!job || job.userId !== userId) throw new NotFoundException('작업을 찾을 수 없어요.');
     return job;
   }
 
   private async run(job: YtdlJob, url: string, height?: number) {
     const outDir = join(this.dir, job.id);
+    let lastWrite = 0;
     try {
-      await fs.mkdir(outDir, { recursive: true });
       job.status = 'running';
+      await this.writeJob(job);
       const args = buildDownloadArgs({
         url,
         kind: job.kind,
         height,
         outDir,
-        ffmpegDir: join(this.ffmpeg, '..'),
+        ffmpegDir: dirname(this.ffmpeg),
       });
 
       await new Promise<void>((resolveRun, rejectRun) => {
@@ -221,7 +287,14 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
           buf = lines.pop() ?? '';
           for (const line of lines) {
             const m = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
-            if (m) job.progress = Math.min(99, Math.round(parseFloat(m[1])));
+            if (!m) continue;
+            const pct = Math.min(99, Math.round(parseFloat(m[1])));
+            const now = Date.now();
+            if (pct !== job.progress && now - lastWrite > 700) {
+              job.progress = pct;
+              lastWrite = now;
+              void this.writeJob(job).catch(() => undefined);
+            }
           }
         });
         p.stderr.on('data', (d: Buffer) => {
@@ -239,7 +312,9 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
         });
       });
 
-      const files = (await fs.readdir(outDir)).filter((f) => !f.endsWith('.part') && !f.endsWith('.ytdl'));
+      const files = (await fs.readdir(outDir)).filter(
+        (f) => f !== 'job.json' && !f.endsWith('.tmp') && !f.endsWith('.part') && !f.endsWith('.ytdl'),
+      );
       if (files.length === 0) throw new Error('받은 파일을 찾지 못했어요. (길이·용량 제한을 넘었을 수 있어요)');
       let best = files[0];
       let bestSize = 0;
@@ -260,21 +335,37 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
       job.status = 'error';
       job.error = e instanceof Error ? e.message : '받지 못했어요.';
       this.logger.warn(`ytdl 실패(${job.id}): ${job.error}`);
-      await fs.rm(outDir, { recursive: true, force: true }).catch(() => undefined);
+      for (const f of await fs.readdir(outDir).catch(() => [] as string[])) {
+        if (f !== 'job.json') await fs.rm(join(outDir, f), { force: true, recursive: true }).catch(() => undefined);
+      }
     } finally {
       job.finishedAt = Date.now();
+      this.local.delete(job.id);
+      await this.writeJob(job).catch(() => undefined);
     }
   }
 
-  /** 완료·실패한 지 FILE_TTL_MS 지난 작업과 만료된 티켓을 정리 */
+  /** 끝난 지 FILE_TTL_MS 지난 작업, 멈춰버린 작업, 만료된 티켓, 기록 없는 폴더를 정리 (프로세스마다 돌아도 안전) */
   async cleanup(now = Date.now()) {
-    for (const [id, job] of this.jobs) {
-      if (job.finishedAt && now - job.finishedAt > FILE_TTL_MS) {
-        await fs.rm(join(this.dir, id), { recursive: true, force: true }).catch(() => undefined);
-        this.jobs.delete(id);
+    const names = await fs.readdir(this.dir).catch(() => [] as string[]);
+    for (const name of names) {
+      if (name === TICKET_DIR || !UUID_RE.test(name)) continue;
+      const job = await this.readJob(name);
+      const dir = join(this.dir, name);
+      let expired = false;
+      if (job) {
+        expired = job.finishedAt ? now - job.finishedAt > FILE_TTL_MS : now - job.createdAt > ORPHAN_AFTER_MS; // 돌리던 프로세스가 죽은 작업
+      } else {
+        const st = await fs.stat(dir).catch(() => null);
+        expired = !!st && now - st.mtimeMs > FILE_TTL_MS;
       }
+      if (expired) await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
-    for (const [token, t] of this.tickets) if (t.expires < now) this.tickets.delete(token);
+    const ticketDir = join(this.dir, TICKET_DIR);
+    for (const name of await fs.readdir(ticketDir).catch(() => [] as string[])) {
+      const st = await fs.stat(join(ticketDir, name)).catch(() => null);
+      if (st && now - st.mtimeMs > TICKET_TTL_MS * 5) await fs.rm(join(ticketDir, name), { force: true });
+    }
   }
 
   private runCapture(args: string[]): Promise<string> {

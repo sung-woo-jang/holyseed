@@ -51,24 +51,24 @@ export class YtdlController {
   @Post('start')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: '받기 시작' })
-  start(@Request() req: any, @Body() dto: YtdlStartDto) {
+  async start(@Request() req: any, @Body() dto: YtdlStartDto) {
     const userId = this.assertOwner(req);
-    return ok('받기를 시작했어요', view(this.ytdl.start(userId, dto.url, dto.kind, dto.height)));
+    return ok('받기를 시작했어요', view(await this.ytdl.start(userId, dto.url, dto.kind, dto.height)));
   }
 
   @Post('status')
   @ApiOperation({ summary: '진행 상태 조회' })
-  status(@Request() req: any, @Body() dto: YtdlJobDto) {
+  async status(@Request() req: any, @Body() dto: YtdlJobDto) {
     const userId = this.assertOwner(req);
-    return ok('조회 성공', view(this.ytdl.status(userId, dto.id)));
+    return ok('조회 성공', view(await this.ytdl.status(userId, dto.id)));
   }
 
   @Post('ticket')
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   @ApiOperation({ summary: '다운로드용 1회용 티켓 발급 (60초)' })
-  ticket(@Request() req: any, @Body() dto: YtdlJobDto) {
+  async ticket(@Request() req: any, @Body() dto: YtdlJobDto) {
     const userId = this.assertOwner(req);
-    return ok('발급 성공', { ticket: this.ytdl.issueTicket(userId, dto.id) });
+    return ok('발급 성공', { ticket: await this.ytdl.issueTicket(userId, dto.id) });
   }
 
   /** 브라우저 링크로 바로 받을 수 있게 티켓만 검증한다 (티켓은 로그인한 소유자만 발급, 1회용·60초) */
@@ -76,8 +76,8 @@ export class YtdlController {
   @Public()
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   @ApiOperation({ summary: '티켓으로 파일 받기' })
-  file(@Param('ticket') ticket: string, @Res() res: Response) {
-    const { path, name } = this.ytdl.redeemTicket(ticket);
+  async file(@Param('ticket') ticket: string, @Res() res: Response) {
+    const { path, name } = await this.ytdl.redeemTicket(ticket);
     res.download(path, name);
   }
 }

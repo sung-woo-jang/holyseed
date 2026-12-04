@@ -22,6 +22,8 @@ holyseed/
 │
 ├── wedding-front/           # 결혼식 아카이브 웹앱 (Vite + React)
 │
+├── dashboard/               # 다목적 대시보드(잡기능 모음, Vite + React) — dash.holyseed.p-e.kr
+│
 └── holyseed-backend/    # API 서버 (NestJS)
     └── CLAUDE.md            # Backend 프로젝트 가이드
 ```
@@ -42,6 +44,12 @@ holyseed/
 
 - Vite 6 + React 19 + CSS Modules, FSD 구조
 - 개발 서버: localhost:3600
+
+### 1-1. dashboard (다목적 대시보드)
+
+- Vite 6 + React 19 + TypeScript, 개발 서버 localhost:3700. 소유자 전용 — AD 이메일 로그인(`/api/ad/auth/login`) 후 `isOwner`가 아니면 접근 거부
+- 잡기능은 `src/tools/<이름>/index.tsx`에서 `Tool`을 default export하고 `src/tools/registry.ts`의 `TOOLS`에 한 줄 추가
+- 배포: master push 시 `deploy-dashboard.yml`이 이 저장소 경로에서 `npm ci && npm run build`, nginx가 `dashboard/dist`를 직접 서빙(`/api`는 8000 프록시, 같은 오리진). VR·라오어(8001)를 쓰는 도구를 넣을 땐 nginx에 `/api/ad/vr`·`/api/laofus` → 8001 location 추가 필요
 
 ### 1-2. ad-native (자산일기 React Native 앱)
 

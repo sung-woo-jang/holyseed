@@ -8,6 +8,8 @@ interface Info {
   thumbnail: string | null
   uploader: string | null
   heights: number[]
+  /** 받기 전 예상 용량(바이트) */
+  sizes: { video: Record<string, number | null>; audio: number | null }
 }
 
 interface Job {
@@ -31,6 +33,9 @@ const fmtDuration = (s: number | null) => {
 }
 
 const fmtSize = (n: number | null) => (n == null ? '' : n > 1e9 ? `${(n / 1e9).toFixed(2)}GB` : `${(n / 1e6).toFixed(1)}MB`)
+
+/** 예상 용량 라벨 (" · 약 85.0MB"), 모르면 빈 문자열 */
+const approx = (n: number | null | undefined) => (n == null ? '' : ` · 약 ${fmtSize(n)}`)
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : '문제가 생겼어요')
 
@@ -105,6 +110,8 @@ function YoutubeDownload() {
 
   const running = job?.status === 'queued' || job?.status === 'running'
   const heights = info && info.heights.length ? info.heights.filter((h) => ALL_HEIGHTS.includes(h)) : ALL_HEIGHTS
+  const sizeOf = (h: number) => info?.sizes?.video[String(h)] ?? null
+  const topSize = heights.length ? sizeOf(heights[heights.length - 1]) : null
 
   return (
     <div className="stack">
@@ -144,19 +151,21 @@ function YoutubeDownload() {
               <input type="radio" checked={kind === 'video'} onChange={() => setKind('video')} /> 영상 (mp4)
             </label>
             <label className="radio">
-              <input type="radio" checked={kind === 'audio'} onChange={() => setKind('audio')} /> 음원만 (mp3)
+              <input type="radio" checked={kind === 'audio'} onChange={() => setKind('audio')} /> 음원만 (mp3
+              {approx(info.sizes?.audio)})
             </label>
             {kind === 'video' && (
               <select value={height} onChange={(e) => setHeight(e.target.value ? Number(e.target.value) : '')}>
-                <option value="">최고 화질</option>
+                <option value="">최고 화질{approx(topSize)}</option>
                 {heights.map((h) => (
                   <option key={h} value={h}>
-                    {h}p 이하
+                    {h}p 이하{approx(sizeOf(h))}
                   </option>
                 ))}
               </select>
             )}
           </div>
+          <p className="muted">예상 용량은 추정치예요. 실제 파일은 10~20% 정도 다를 수 있어요.</p>
 
           <button onClick={start} disabled={busy || running}>
             {running ? '받는 중…' : '받기'}

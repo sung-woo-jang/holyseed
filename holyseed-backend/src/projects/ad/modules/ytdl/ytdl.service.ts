@@ -37,13 +37,62 @@ export interface YtdlInfo {
   thumbnail: string | null;
   uploader: string | null;
   heights: number[];
+  /** 받기 전 예상 용량(바이트). 정보가 없으면 null */
+  sizes: { video: Record<number, number | null>; audio: number | null };
+}
+
+/** mp3(`--audio-quality 0` = VBR V0)의 평균 비트레이트(kbps) — 변환 결과라 원본 크기가 아니라 길이로 추정 */
+const MP3_V0_KBPS = 245;
+
+/** yt-dlp format 하나의 바이트 크기: 정확값 → 추정값 → 비트레이트×길이 순으로 시도 */
+function formatBytes(f: any, duration: number | null): number | null {
+  if (typeof f?.filesize === 'number' && f.filesize > 0) return f.filesize;
+  if (typeof f?.filesize_approx === 'number' && f.filesize_approx > 0) return f.filesize_approx;
+  if (typeof f?.tbr === 'number' && f.tbr > 0 && duration) return Math.round(((f.tbr * 1000) / 8) * duration);
+  return null;
+}
+
+/** 해상도별 영상(+최적 오디오) 예상 용량과 mp3 예상 용량. 실제 파일은 병합·변환 때문에 ±10~20% 달라질 수 있다 */
+export function estimateSizes(formats: any[], duration: number | null): YtdlInfo['sizes'] {
+  const isVideo = (f: any) => f.vcodec && f.vcodec !== 'none' && typeof f.height === 'number';
+  const isAudioOnly = (f: any) => f.acodec && f.acodec !== 'none' && (!f.vcodec || f.vcodec === 'none');
+
+  // 오디오: m4a(mp4a) 우선, 그 안에서 비트레이트 높은 것
+  const audios = formats.filter(isAudioOnly).sort((a, b) => {
+    const am = String(a.acodec).startsWith('mp4a') ? 1 : 0;
+    const bm = String(b.acodec).startsWith('mp4a') ? 1 : 0;
+    return bm - am || (b.abr ?? 0) - (a.abr ?? 0);
+  });
+  const audioBytes = audios.length ? formatBytes(audios[0], duration) : null;
+
+  const video: Record<number, number | null> = {};
+  const heights = Array.from(new Set<number>(formats.filter(isVideo).map((f) => f.height as number)));
+  for (const h of heights) {
+    const cands = formats.filter((f) => isVideo(f) && f.height === h);
+    // h264(avc1) 우선 — 실제 받기도 h264를 우선 고른다
+    const pick =
+      cands.filter((f) => String(f.vcodec).startsWith('avc1')).sort((a, b) => (b.tbr ?? 0) - (a.tbr ?? 0))[0] ??
+      cands.sort((a, b) => (b.tbr ?? 0) - (a.tbr ?? 0))[0];
+    const v = formatBytes(pick, duration);
+    if (v == null) {
+      video[h] = null;
+      continue;
+    }
+    // 소리까지 들어 있는 포맷이면 오디오를 또 더하지 않는다
+    const hasAudio = pick.acodec && pick.acodec !== 'none';
+    video[h] = hasAudio ? v : v + (audioBytes ?? 0);
+  }
+
+  return {
+    video,
+    audio: duration ? Math.round(((MP3_V0_KBPS * 1000) / 8) * duration) : null,
+  };
 }
 
 const ALLOWED_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be']);
 
 const MAX_ACTIVE_JOBS = 2;
 const MAX_DURATION_SEC = 3 * 60 * 60;
-const MAX_FILESIZE = '2G';
 const JOB_TIMEOUT_MS = 30 * 60 * 1000;
 const ORPHAN_AFTER_MS = JOB_TIMEOUT_MS + 5 * 60 * 1000;
 const INFO_TIMEOUT_MS = 30 * 1000;
@@ -87,8 +136,6 @@ export function buildDownloadArgs(opts: {
     '--no-part',
     '--ffmpeg-location',
     opts.ffmpegDir,
-    '--max-filesize',
-    MAX_FILESIZE,
     '--match-filters',
     `duration<=${MAX_DURATION_SEC}`,
     '-o',
@@ -162,12 +209,14 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
           .map((f: any) => f.height as number),
       ),
     ).sort((a, b) => a - b);
+    const duration = typeof j.duration === 'number' ? j.duration : null;
     return {
       title: String(j.title ?? ''),
-      duration: typeof j.duration === 'number' ? j.duration : null,
+      duration,
       thumbnail: typeof j.thumbnail === 'string' ? j.thumbnail : null,
       uploader: typeof j.uploader === 'string' ? j.uploader : null,
       heights,
+      sizes: estimateSizes(j.formats ?? [], duration),
     };
   }
 

@@ -2,7 +2,57 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import { join } from 'path';
-import { buildDownloadArgs, normalizeYoutubeUrl, YtdlService } from './ytdl.service';
+import { buildDownloadArgs, estimateSizes, normalizeYoutubeUrl, YtdlService } from './ytdl.service';
+
+describe('estimateSizes', () => {
+  const audio = { vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, filesize: 1_000_000 };
+  const opus = { vcodec: 'none', acodec: 'opus', abr: 160, filesize: 9_000_000 };
+
+  it('영상 크기 + m4a 오디오 크기를 더한다 (filesize 우선)', () => {
+    const s = estimateSizes(
+      [audio, opus, { vcodec: 'avc1.64', acodec: 'none', height: 720, filesize: 10_000_000, filesize_approx: 1 }],
+      100,
+    );
+    expect(s.video[720]).toBe(11_000_000);
+  });
+
+  it('filesize가 없으면 approx, 그것도 없으면 tbr×길이로 추정', () => {
+    const s = estimateSizes(
+      [
+        audio,
+        { vcodec: 'avc1.64', acodec: 'none', height: 480, filesize_approx: 5_000_000 },
+        { vcodec: 'avc1.64', acodec: 'none', height: 360, tbr: 800 },
+      ],
+      100,
+    );
+    expect(s.video[480]).toBe(6_000_000);
+    expect(s.video[360]).toBe(10_000_000 + 1_000_000);
+  });
+
+  it('같은 해상도면 h264를 우선한다', () => {
+    const s = estimateSizes(
+      [
+        audio,
+        { vcodec: 'av01', acodec: 'none', height: 1080, filesize: 1_000_000, tbr: 9999 },
+        { vcodec: 'avc1.64', acodec: 'none', height: 1080, filesize: 4_000_000, tbr: 1 },
+      ],
+      100,
+    );
+    expect(s.video[1080]).toBe(5_000_000);
+  });
+
+  it('소리가 이미 들어 있으면 오디오를 더하지 않는다', () => {
+    const s = estimateSizes([audio, { vcodec: 'avc1.64', acodec: 'mp4a.40.2', height: 360, filesize: 3_000_000 }], 100);
+    expect(s.video[360]).toBe(3_000_000);
+  });
+
+  it('크기 정보가 없으면 null, mp3는 길이로 추정', () => {
+    const s = estimateSizes([{ vcodec: 'avc1.64', acodec: 'none', height: 720 }], 100);
+    expect(s.video[720]).toBeNull();
+    expect(s.audio).toBe(Math.round((245_000 / 8) * 100));
+    expect(estimateSizes([], null).audio).toBeNull();
+  });
+});
 
 describe('normalizeYoutubeUrl', () => {
   it.each([

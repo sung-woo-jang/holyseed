@@ -92,8 +92,7 @@ export function estimateSizes(formats: any[], duration: number | null): YtdlInfo
 const ALLOWED_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be']);
 
 const MAX_ACTIVE_JOBS = 2;
-const MAX_DURATION_SEC = 3 * 60 * 60;
-const JOB_TIMEOUT_MS = 30 * 60 * 1000;
+const JOB_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 const ORPHAN_AFTER_MS = JOB_TIMEOUT_MS + 5 * 60 * 1000;
 const INFO_TIMEOUT_MS = 30 * 1000;
 const FILE_TTL_MS = 60 * 60 * 1000;
@@ -136,8 +135,6 @@ export function buildDownloadArgs(opts: {
     '--no-part',
     '--ffmpeg-location',
     opts.ffmpegDir,
-    '--match-filters',
-    `duration<=${MAX_DURATION_SEC}`,
     '-o',
     join(opts.outDir, '%(title).120B [%(id)s].%(ext)s'),
   ];
@@ -364,7 +361,7 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
       const files = (await fs.readdir(outDir)).filter(
         (f) => f !== 'job.json' && !f.endsWith('.tmp') && !f.endsWith('.part') && !f.endsWith('.ytdl'),
       );
-      if (files.length === 0) throw new Error('받은 파일을 찾지 못했어요. (길이·용량 제한을 넘었을 수 있어요)');
+      if (files.length === 0) throw new Error('받은 파일을 찾지 못했어요. (영상이 비공개이거나 지역·연령 제한일 수 있어요)');
       let best = files[0];
       let bestSize = 0;
       for (const f of files) {

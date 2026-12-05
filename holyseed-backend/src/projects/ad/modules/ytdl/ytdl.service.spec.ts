@@ -177,7 +177,7 @@ describe('YtdlService 상태·티켓 (클러스터: 서비스 2개가 같은 폴
     await expect(fs.stat(join(tmp, ID))).rejects.toThrow();
 
     await fs.mkdir(join(tmp, ID), { recursive: true });
-    await put({ status: 'running', finishedAt: undefined, createdAt: Date.now() - 60 * 60 * 1000 });
+    await put({ status: 'running', finishedAt: undefined, createdAt: Date.now() - 4 * 60 * 60 * 1000 });
     await a.cleanup();
     await expect(fs.stat(join(tmp, ID))).rejects.toThrow();
   });

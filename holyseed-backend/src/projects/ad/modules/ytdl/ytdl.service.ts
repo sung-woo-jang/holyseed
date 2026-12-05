@@ -361,7 +361,8 @@ export class YtdlService implements OnModuleInit, OnModuleDestroy {
       const files = (await fs.readdir(outDir)).filter(
         (f) => f !== 'job.json' && !f.endsWith('.tmp') && !f.endsWith('.part') && !f.endsWith('.ytdl'),
       );
-      if (files.length === 0) throw new Error('받은 파일을 찾지 못했어요. (영상이 비공개이거나 지역·연령 제한일 수 있어요)');
+      if (files.length === 0)
+        throw new Error('받은 파일을 찾지 못했어요. (영상이 비공개이거나 지역·연령 제한일 수 있어요)');
       let best = files[0];
       let bestSize = 0;
       for (const f of files) {

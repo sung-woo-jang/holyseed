@@ -14,6 +14,7 @@ export const USAGE_KIND_LABEL: Record<UsageKind, string> = {
   USE: '사용',
   RESTOCK: '입고',
   ADJUST: '보정',
+  MOVE: '나누기',
 };
 
 export function qtyText(n: number): string {

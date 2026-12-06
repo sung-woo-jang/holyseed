@@ -92,8 +92,8 @@ holyseed/
   - 경로 `/api/ad/vr·worklog·expense·spacex`, DB `ad` 스키마(마이그레이션 `MergeLabIntoAd`로 이동), 인증은 AD JWT 하나. `/api/lab/*`·`lab.holyseed.p-e.kr`은 제거됨
   - MCP: `/api/ad/mcp/:token`에 소유자 계정(`MCP_OWNER_EMAIL`)일 때만 VR·근무일지·지출 도구가 추가로 노출 (`ad/modules/mcp/owner-tools.service.ts`)
   - 자산관리 MCP 기본 도구(`mcp.service.ts`)는 조회·추가·**수정**(`update_asset/transaction/recurring/category`)까지이고, **삭제 도구는 의도적으로 제외**(되돌릴 수 없어서 앱에서 직접). POST 외 GET/DELETE 요청은 405 (세션리스 서버)
-  - **현장 자재 메모 (잡기능, 2026-12-02)**: `ad/modules/site-memo/`(`/api/ad/site-memo/*`, 계정별 데이터라 소유자 전용 아님). MCP 도구 16개(`site_memo_*`, 조회·추가·수정·사용/입고 기록·기록 되돌리기, 삭제·사진 업로드 제외)는 소유자 게이트 없이 모든 토큰에 노출 (`ad/modules/mcp/site-memo-tools.service.ts`)
-  - **수량 모델 (2026-12-03)**: 상태(미개봉·사용 중 등) 없음. `quantity`=미사용, 사용은 `site_memo_usages`(USE/RESTOCK/ADJUST) 합계에서 계산, 총=미사용+사용. 등록 시 처음 수량을 넣고 쓸 때마다 `materials/:id/use`로 차감, 되돌리기는 `usages/:id/undo`
+  - **현장 자재 메모 (잡기능, 2026-12-02)**: `ad/modules/site-memo/`(`/api/ad/site-memo/*`, 계정별 데이터라 소유자 전용 아님). MCP 도구 19개(`site_memo_*`, 조회·등록·수정·사용/입고·나누기·보정·기록 되돌리기, 삭제·사진 업로드 제외)는 소유자 게이트 없이 모든 토큰에 노출 (`ad/modules/mcp/site-memo-tools.service.ts`)
+  - **수량 모델 (2026-12-06 구조 변경)**: 자재는 **현장 단위**로 등록(`site_memo_site_materials`) → 처음 수량은 '현장 보관'(`storage`) → 구역에 나눔(`site_memo_slots`, 구역별 남은 수량). 기록은 `site_memo_logs`(USE/RESTOCK/ADJUST/MOVE + 칸 `zone_id`·`from_zone_id`, null = 현장 보관). 사용은 칸별 차감, 입고는 늘 보관으로, 총 = 보관 + 구역 남음 + 사용. 구역 삭제 시 남은 양은 보관으로 복귀. 예전 구역별 자재 테이블(`site_memo_materials`·`site_memo_usages`)은 기동 시 1회 정리됨(테스트 데이터라 이관 없음)
   - **nginx(ad 도메인)**: `/api/ad/vr`·`/api/laofus`는 :8001(실주문 프로세스), 나머지 `/api`는 :8000
 - **소유자 전용 영역 (2026-10-03)**: AD는 이메일·구글 첫 로그인으로 **누구나 가입**할 수 있어서, 개인 영역(VR·근무일지·지출·스페이스X REST, 라오어 조회 `/api/laofus/*`)은 `@OwnerOnly()` 가드(`common/guards/jwt-auth.guard.ts`, 판별 `common/utils/owner.ts`)로 소유자 계정만 허용(그 외 403)
   - 소유자 = `OWNER_USER_ID`(계정 번호, 쉼표로 여러 개). 비어 있으면 `MCP_OWNER_EMAIL` 이메일로 폴백, 둘 다 비면 전부 거부. 이메일은 인증 없이 가입돼 선점 위험이 있어 번호가 기본

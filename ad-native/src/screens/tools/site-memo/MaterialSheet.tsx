@@ -13,11 +13,10 @@ import { useTheme } from '../../../lib/theme';
 interface Props {
   visible: boolean;
   onClose: () => void;
-  zoneId: number;
-  zoneName: string;
+  siteId: number;
+  siteName: string;
   workType: SiteWorkType;
-  siblings: { id: number; name: string }[];
-  /** 있으면 정보 수정(수량은 사용·입고 시트에서), 없으면 추가 */
+  /** 있으면 정보 수정(수량은 사용·입고·나누기에서), 없으면 현장에 등록 */
   material?: Material | null;
   /** 추가 모드에서 처음 선택해 둘 이름 */
   initialName?: string;
@@ -28,7 +27,7 @@ interface Props {
 
 const MAX_PHOTOS = 10;
 
-export default function MaterialSheet({ visible, onClose, zoneId, zoneName, workType, siblings, material, initialName, onToast, onRequestDelete }: Props) {
+export default function MaterialSheet({ visible, onClose, siteId, siteName, workType, material, initialName, onToast, onRequestDelete }: Props) {
   const theme = useTheme();
   const qc = useQueryClient();
   const editing = !!material;
@@ -39,7 +38,6 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
   const [unit, setUnit] = useState('통');
   const [memo, setMemo] = useState('');
   const [photos, setPhotos] = useState<SitePhoto[]>([]);
-  const [targetZone, setTargetZone] = useState(zoneId);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
 
@@ -50,11 +48,10 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
   useEffect(() => {
     if (!visible) return;
     setError('');
-    setTargetZone(zoneId);
     if (material) {
       setName(material.name);
       setSpec(material.spec ?? '');
-      setQty(qtyText(material.unused));
+      setQty(qtyText(material.storage));
       setUnit(material.unit);
       setMemo(material.memo ?? '');
       setPhotos(material.photos ?? []);
@@ -66,7 +63,7 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
       setMemo('');
       setPhotos([]);
     }
-  }, [visible, material, zoneId, initialName]);
+  }, [visible, material, initialName]);
 
   function pickPreset(p: { name: string; defaultUnit: string }) {
     setName(p.name);
@@ -113,16 +110,18 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
     mutationFn: async (keepOpen: boolean) => {
       const base = { name: name.trim(), spec: spec.trim(), unit: unit.trim() || '개', memo: memo.trim(), photos };
       if (material) {
-        await siteMemoApi.updateMaterial(material.id, { ...base, spec: base.spec || null, memo: base.memo || null, zoneId: targetZone });
+        await siteMemoApi.updateMaterial(material.id, { ...base, spec: base.spec || null, memo: base.memo || null });
       } else {
-        await siteMemoApi.createMaterial({ ...base, quantity: parseQty(qty), zoneId });
+        await siteMemoApi.createMaterial({ ...base, quantity: parseQty(qty), siteId });
       }
       return keepOpen;
     },
     onSuccess: async (keepOpen) => {
       await invalidateSiteMemo(qc);
       if (keepOpen) {
-        // 같은 자재를 구역만 바꿔 연달아 넣는 경우를 위해 자재·단위는 남기고 수량·사진·메모만 비운다
+        // 다음 자재를 이어서 넣도록 비운다 (단위는 직전 값 유지)
+        setName('');
+        setSpec('');
         setQty('1');
         setPhotos([]);
         setMemo('');
@@ -149,7 +148,7 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
     <SheetModal
       visible={visible}
       onClose={onClose}
-      header={`${editing ? '자재 정보 수정' : '자재 등록'} · ${zoneName}`}
+      header={`${editing ? '자재 정보 수정' : '현장 자재 등록'} · ${siteName}`}
       cta={
         <View style={{ gap: 8 }}>
           {error ? <Text style={{ color: theme.danger, fontSize: 12.5, textAlign: 'center' }}>{error}</Text> : null}
@@ -205,6 +204,9 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
       {!editing ? (
         <>
           <Text style={[styles.label, { color: theme.textMuted, marginTop: 18 }]}>처음 들어온 수량 · 단위</Text>
+          <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: -4, marginBottom: 8 }}>
+            등록하면 전부 '현장 보관'으로 들어가요. 구역에는 자재 화면에서 나눠요.
+          </Text>
           <View style={styles.qtyRow}>
             <Pressable onPress={() => step(-1)} style={[styles.stepBtn, bigBtn]}>
               <Text style={[styles.stepText, { color: theme.text }]}>−</Text>
@@ -266,26 +268,6 @@ export default function MaterialSheet({ visible, onClose, zoneId, zoneName, work
         multiline
         maxLength={2000}
       />
-
-      {editing && siblings.length > 1 && (
-        <>
-          <Text style={[styles.label, { color: theme.textMuted, marginTop: 18 }]}>구역 옮기기</Text>
-          <View style={styles.chips}>
-            {siblings.map((z) => {
-              const active = targetZone === z.id;
-              return (
-                <Pressable
-                  key={z.id}
-                  onPress={() => setTargetZone(z.id)}
-                  style={[styles.chip, { borderColor: active ? theme.brand : theme.border, backgroundColor: active ? theme.brandSoft : theme.card }]}
-                >
-                  <Text style={{ color: active ? theme.brand : theme.text, fontSize: 14, fontWeight: active ? '800' : '500' }}>{z.name}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </>
-      )}
 
       {editing && onRequestDelete && material && (
         <View style={{ marginTop: 22 }}>

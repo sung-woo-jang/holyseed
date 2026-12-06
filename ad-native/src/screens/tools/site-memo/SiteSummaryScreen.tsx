@@ -58,31 +58,52 @@ export default function SiteSummaryScreen() {
           <EmptyState iconCode={TE.folder} title="등록된 자재가 없어요" />
         ) : (
           <View style={{ paddingHorizontal: 20, paddingTop: 14, gap: 10 }}>
-            {items.map((it) => (
-              <View key={`${it.name}-${it.unit}`} style={[styles.card, { backgroundColor: theme.card }]}>
-                <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '800' }}>{it.name}</Text>
-                <View style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
-                  {[
-                    ['미사용', it.unused],
-                    ['사용', it.used],
-                    ['총', it.total],
-                  ].map(([label, v]) => (
-                    <View key={label as string} style={[styles.cell, { backgroundColor: theme.bg }]}>
-                      <Text style={{ color: theme.textMuted, fontSize: 11.5, fontWeight: '600' }}>{label}</Text>
-                      <Text style={{ color: label === '미사용' ? theme.brand : theme.text, fontSize: 17, fontWeight: '800', marginTop: 2 }}>
-                        {qtyText(v as number)}
-                        <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.textMuted }}> {it.unit}</Text>
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-                {it.zones.length > 0 && (
-                  <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
-                    {'구역별 미사용  ' + it.zones.map((z) => `${z.zoneName} ${qtyText(z.unused)}`).join(' | ')}
+            {items.map((it) => {
+              const parts = [
+                ...(it.storage > 0 ? [`보관 ${qtyText(it.storage)}`] : []),
+                ...it.slots.filter((z) => z.quantity > 0).map((z) => `${z.zoneName} ${qtyText(z.quantity)}`),
+              ];
+              return (
+                <View key={it.id} style={[styles.card, { backgroundColor: theme.card }]}>
+                  <Text style={{ color: theme.text, fontSize: 15.5, fontWeight: '800' }}>
+                    {it.name}
+                    {it.spec ? <Text style={{ color: theme.textMuted, fontSize: 12.5, fontWeight: '600' }}>  {it.spec}</Text> : null}
                   </Text>
-                )}
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
+                    {(
+                      [
+                        ['남음', it.remaining],
+                        ['사용', it.used],
+                        ['총', it.total],
+                      ] as const
+                    ).map(([label, v]) => (
+                      <View key={label} style={[styles.cell, { backgroundColor: theme.bg }]}>
+                        <Text style={{ color: theme.textMuted, fontSize: 11.5, fontWeight: '600' }}>{label}</Text>
+                        <Text style={{ color: label === '남음' ? theme.brand : theme.text, fontSize: 17, fontWeight: '800', marginTop: 2 }}>
+                          {qtyText(v)}
+                          <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.textMuted }}> {it.unit}</Text>
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                  {parts.length > 0 && (
+                    <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>{'남은 곳  ' + parts.join(' | ')}</Text>
+                  )}
+                </View>
+              );
+            })}
+            {zoneTotals.some((z) => z.items.length > 0) && (
+              <View style={[styles.card, { backgroundColor: theme.card }]}>
+                <Text style={{ color: theme.text, fontSize: 14.5, fontWeight: '800' }}>구역별 남음</Text>
+                {zoneTotals
+                  .filter((z) => z.items.length > 0)
+                  .map((z) => (
+                    <Text key={z.zoneId} style={{ color: theme.textMuted, fontSize: 13, marginTop: 6, lineHeight: 18 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700' }}>{z.name}</Text>  {z.items.map((i) => `${i.name} ${qtyText(i.quantity)}${i.unit}`).join(', ')}
+                    </Text>
+                  ))}
               </View>
-            ))}
+            )}
           </View>
         )}
       </ScrollView>

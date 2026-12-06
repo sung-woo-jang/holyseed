@@ -17,7 +17,22 @@ import { useTheme } from '../../../lib/theme';
 import { TE } from '../../../lib/toss-emoji';
 import type { ToolsStackParamList } from '../../../navigation/ToolsStack';
 
-/** 자재 한 줄 또는 구역 전체의 사용·입고 기록. 기록마다 되돌리기 가능 */
+/** 기록 한 줄 설명 — "A구역에서 사용 4말", "현장 보관 → A구역 16말" */
+export function usageLine(u: Usage): string {
+  const q = `${qtyText(Math.abs(u.amount))}${u.unit}`;
+  switch (u.kind) {
+    case 'USE':
+      return `${u.zoneName}에서 사용 ${q}`;
+    case 'RESTOCK':
+      return `입고 ${q} (현장 보관)`;
+    case 'MOVE':
+      return `${u.fromZoneName ?? '현장 보관'} → ${u.zoneName} ${q}`;
+    case 'ADJUST':
+      return `${u.zoneName} 보정 ${u.amount < 0 ? '−' : '+'}${q}`;
+  }
+}
+
+/** 자재 한 줄 또는 구역 전체의 기록(사용·입고·나누기·보정). 기록마다 되돌리기 가능 */
 export default function UsageHistoryScreen() {
   const theme = useTheme();
   const nav = useNavigation<NativeStackNavigationProp<ToolsStackParamList>>();
@@ -50,13 +65,12 @@ export default function UsageHistoryScreen() {
   if (q.isError || !q.data) return <QueryError onRetry={() => q.refetch()} />;
 
   const showName = params.materialId === undefined;
-  const sign = (u: Usage) => (u.kind === 'USE' ? '−' : u.amount < 0 ? '−' : '+');
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
         {q.data.length === 0 ? (
-          <EmptyState iconCode={TE.folder} title="아직 기록이 없어요" desc="자재를 눌러 사용·입고를 기록하면 여기에 쌓여요" />
+          <EmptyState iconCode={TE.folder} title="아직 기록이 없어요" desc="사용·입고·나누기를 기록하면 여기에 쌓여요" />
         ) : (
           <View style={{ paddingHorizontal: 20, paddingTop: 14, gap: 10 }}>
             {q.data.map((u) => (
@@ -64,13 +78,13 @@ export default function UsageHistoryScreen() {
                 <View style={{ flex: 1, gap: 3 }}>
                   <Text style={{ color: theme.textMuted, fontSize: 12 }}>
                     {dateLabel(u.usedOn)} · {USAGE_KIND_LABEL[u.kind]}
-                    {showName ? ` · ${u.zoneName}` : ''}
                   </Text>
-                  {showName && <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800' }} numberOfLines={1}>{u.materialName}</Text>}
-                  <Text style={{ color: u.kind === 'USE' ? theme.text : theme.brand, fontSize: 17, fontWeight: '800' }}>
-                    {sign(u)}{qtyText(Math.abs(u.amount))}{u.unit}
-                    <Text style={{ color: theme.textMuted, fontSize: 12.5, fontWeight: '600' }}>  → 미사용 {qtyText(u.afterQuantity)}{u.unit}</Text>
-                  </Text>
+                  {showName && (
+                    <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800' }} numberOfLines={1}>
+                      {u.materialName}
+                    </Text>
+                  )}
+                  <Text style={{ color: u.kind === 'USE' ? theme.text : theme.brand, fontSize: 15.5, fontWeight: '800' }}>{usageLine(u)}</Text>
                   {u.memo ? <Text style={{ color: theme.textMuted, fontSize: 12.5 }}>{u.memo}</Text> : null}
                 </View>
                 <TextButton color={theme.danger} onPress={() => setTarget(u)}>
@@ -86,9 +100,7 @@ export default function UsageHistoryScreen() {
         visible={!!target}
         title="이 기록을 되돌릴까요?"
         description={
-          target
-            ? `${dateLabel(target.usedOn)} ${target.materialName} ${USAGE_KIND_LABEL[target.kind]} ${qtyText(Math.abs(target.amount))}${target.unit}를 취소하고 수량을 원래대로 돌려요.`
-            : undefined
+          target ? `${dateLabel(target.usedOn)} ${target.materialName} — ${usageLine(target)}을(를) 취소하고 수량을 원래대로 돌려요.` : undefined
         }
         confirmText="되돌리기"
         danger

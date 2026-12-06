@@ -19,20 +19,34 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   material: Material | null;
+  /** 처음 골라 둘 칸 — 구역 id, null이면 현장 보관, 없으면 남은 양이 있는 첫 칸 */
+  initialZoneId?: number | null;
+  /** 처음 모드 (기본: 남은 양이 있으면 사용) */
+  initialMode?: Mode;
   /** 기록이 저장된 뒤 호출 — 호출한 쪽에서 되돌리기 토스트를 띄운다 */
   onRecorded: (result: { material: Material; usage: Usage }, mode: Mode) => void;
-  onEditInfo: (m: Material) => void;
-  onShowHistory: (m: Material) => void;
+  onEditInfo?: (m: Material) => void;
+  onShowHistory?: (m: Material) => void;
+}
+
+/** 사용할 칸 목록 — 현장 보관 + 구역들 (남은 양 있는 것만, 단 처음 골라 둔 칸은 0이어도 보여 준다) */
+function slotOptions(m: Material, keep: number | null | undefined) {
+  const all = [
+    { zoneId: null as number | null, name: '현장 보관', quantity: m.storage },
+    ...m.slots.map((s) => ({ zoneId: s.zoneId as number | null, name: s.zoneName, quantity: s.quantity })),
+  ];
+  return all.filter((o) => o.quantity > 0 || o.zoneId === keep);
 }
 
 const QUICK_USE = [1, 2, 3, 5];
 const QUICK_RESTOCK = [1, 2, 5, 10];
 
-export default function UsageSheet({ visible, onClose, material, onRecorded, onEditInfo, onShowHistory }: Props) {
+export default function UsageSheet({ visible, onClose, material, initialZoneId, initialMode, onRecorded, onEditInfo, onShowHistory }: Props) {
   const theme = useTheme();
   const qc = useQueryClient();
 
   const [mode, setMode] = useState<Mode>('USE');
+  const [zoneId, setZoneId] = useState<number | null>(null);
   const [amount, setAmount] = useState('1');
   const [memo, setMemo] = useState('');
   const [date, setDate] = useState(todayLocal());
@@ -40,22 +54,25 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
   const [confirmAll, setConfirmAll] = useState(false);
   const [error, setError] = useState('');
 
-  // 열릴 때마다 초기화 (미사용이 0이면 입고 모드로 시작)
+  // 열릴 때마다 초기화 (남은 양이 없으면 입고 모드로 시작)
   useEffect(() => {
     if (!visible || !material) return;
-    setMode(material.unused > 0 ? 'USE' : 'RESTOCK');
+    const opts = slotOptions(material, initialZoneId);
+    const pick = initialZoneId !== undefined ? initialZoneId : (opts[0]?.zoneId ?? null);
+    setZoneId(pick);
+    setMode(initialMode ?? (material.remaining > 0 ? 'USE' : 'RESTOCK'));
     setAmount('1');
     setMemo('');
     setDate(todayLocal());
     setDatePickerOpen(false);
     setConfirmAll(false);
     setError('');
-  }, [visible, material?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, material?.id, initialZoneId, initialMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const record = useMutation({
     mutationFn: ({ m, qty }: { m: Mode; qty: number }) => {
       const dto = { amount: qty, memo: memo.trim() || undefined, usedOn: date };
-      return m === 'USE' ? siteMemoApi.useMaterial(material!.id, dto) : siteMemoApi.restockMaterial(material!.id, dto);
+      return m === 'USE' ? siteMemoApi.useMaterial(material!.id, { ...dto, zoneId }) : siteMemoApi.restockMaterial(material!.id, dto);
     },
     onSuccess: async (res, vars) => {
       await invalidateSiteMemo(qc);
@@ -74,9 +91,13 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
   const unit = material.unit;
   const qty = parseQty(amount);
   const isUse = mode === 'USE';
-  const next = isUse ? material.unused - qty : material.unused + qty;
-  const tooMuch = isUse && qty > material.unused;
-  const canSubmit = qty > 0 && !tooMuch;
+  const options = slotOptions(material, zoneId);
+  const slot = options.find((o) => o.zoneId === zoneId) ?? { zoneId: null, name: '현장 보관', quantity: material.storage };
+  const have = isUse ? slot.quantity : material.storage;
+  const next = isUse ? have - qty : have + qty;
+  const tooMuch = isUse && qty > have;
+  const canSubmit = qty > 0 && !tooMuch && (!isUse || options.length > 0);
+  const slotName = isUse ? slot.name : '현장 보관';
 
   function step(delta: number) {
     setAmount(qtyText(Math.max(0, parseQty(amount) + delta)));
@@ -103,10 +124,10 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
           <ConfirmDialog
             visible={confirmAll}
             title="다 썼어요?"
-            description={`${material.name} 미사용 ${qtyText(material.unused)}${unit}를 모두 쓴 것으로 기록해요. 기록은 되돌릴 수 있어요.`}
+            description={`${slotName}에 남은 ${material.name} ${qtyText(have)}${unit}를 모두 쓴 것으로 기록해요. 기록은 되돌릴 수 있어요.`}
             confirmText="다 썼어요"
             loading={record.isPending}
-            onConfirm={() => record.mutate({ m: 'USE', qty: material.unused })}
+            onConfirm={() => record.mutate({ m: 'USE', qty: have })}
             onClose={() => setConfirmAll(false)}
           />
         </>
@@ -132,7 +153,7 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
       {material.spec ? <Text style={{ color: theme.textMuted, fontSize: 12.5, marginBottom: 10 }}>{material.spec}</Text> : null}
 
       <View style={styles.cells}>
-        {cell('미사용', material.unused, true)}
+        {cell('현장 남음', material.remaining, true)}
         {cell('사용', material.used)}
         {cell('총', material.total)}
       </View>
@@ -156,6 +177,38 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
         })}
       </View>
 
+      {isUse ? (
+        <>
+          <Text style={[styles.label, { color: theme.textMuted }]}>어느 칸에서 썼나요</Text>
+          {options.length === 0 ? (
+            <Text style={{ color: theme.textMuted, fontSize: 13 }}>남은 양이 없어요. 입고를 먼저 기록하세요.</Text>
+          ) : (
+            <View style={styles.chips}>
+              {options.map((o) => {
+                const on = o.zoneId === zoneId;
+                return (
+                  <Pressable
+                    key={o.zoneId ?? 'storage'}
+                    onPress={() => {
+                      setZoneId(o.zoneId);
+                      setError('');
+                    }}
+                    style={[styles.slotChip, { borderColor: on ? theme.brand : theme.border, backgroundColor: on ? theme.brandSoft : theme.card }]}
+                  >
+                    <Text style={{ color: on ? theme.brand : theme.text, fontSize: 13.5, fontWeight: '800' }} numberOfLines={1}>
+                      {o.name}
+                    </Text>
+                    <Text style={{ color: on ? theme.brand : theme.textMuted, fontSize: 11.5, marginTop: 2 }}>남음 {qtyText(o.quantity)}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </>
+      ) : (
+        <Text style={{ color: theme.textMuted, fontSize: 12.5, marginTop: 14 }}>들어온 양은 현장 보관으로 들어가요. 구역에는 나누기로 보내세요.</Text>
+      )}
+
       <Text style={[styles.label, { color: theme.textMuted }]}>{isUse ? '이번에 쓴 양' : '새로 들어온 양'}</Text>
       <View style={styles.qtyRow}>
         <Pressable onPress={() => step(-1)} style={[styles.stepBtn, { backgroundColor: theme.bg, borderColor: theme.border }]}>
@@ -174,7 +227,7 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
       </View>
 
       <View style={[styles.chips, { marginTop: 10 }]}>
-        {(isUse ? QUICK_USE.filter((n) => n <= material.unused) : QUICK_RESTOCK).map((n) => {
+        {(isUse ? QUICK_USE.filter((n) => n <= have) : QUICK_RESTOCK).map((n) => {
           const on = qty === n;
           return (
             <Pressable key={n} onPress={() => setAmount(String(n))} style={[styles.chip, { backgroundColor: on ? theme.text : theme.bg }]}>
@@ -182,7 +235,7 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
             </Pressable>
           );
         })}
-        {isUse && material.unused > 0 && (
+        {isUse && have > 0 && (
           <Pressable onPress={() => setConfirmAll(true)} style={[styles.chip, { backgroundColor: theme.brandSoft }]}>
             <Text style={{ color: theme.brand, fontSize: 14, fontWeight: '800' }}>다 썼어요</Text>
           </Pressable>
@@ -191,8 +244,10 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
 
       <Text style={{ color: tooMuch ? theme.danger : theme.textMuted, fontSize: 13.5, fontWeight: '600', marginTop: 12 }}>
         {tooMuch
-          ? `미사용 ${qtyText(material.unused)}${unit}보다 많이 쓸 수 없어요`
-          : `미사용 ${qtyText(material.unused)} → ${qtyText(Math.max(0, next))}${unit}`}
+          ? `${slotName} 남은 ${qtyText(have)}${unit}보다 많이 쓸 수 없어요`
+          : `${slotName} 남음 ${qtyText(have)} → ${qtyText(Math.max(0, next))}${unit}  ·  현장 남음 ${qtyText(material.remaining)} → ${qtyText(
+              Math.max(0, isUse ? material.remaining - qty : material.remaining + qty),
+            )}${unit}`}
       </Text>
 
       <View style={styles.memoRow}>
@@ -209,14 +264,22 @@ export default function UsageSheet({ visible, onClose, material, onRecorded, onE
         </Pressable>
       </View>
 
-      <View style={styles.links}>
-        <TextButton color={theme.textMuted} onPress={() => onShowHistory(material)}>
-          사용 기록 보기
-        </TextButton>
-        <TextButton color={theme.textMuted} onPress={() => onEditInfo(material)}>
-          정보 수정
-        </TextButton>
-      </View>
+      {(onShowHistory || onEditInfo) && (
+        <View style={styles.links}>
+          {onShowHistory ? (
+            <TextButton color={theme.textMuted} onPress={() => onShowHistory(material)}>
+              기록 보기
+            </TextButton>
+          ) : (
+            <View />
+          )}
+          {onEditInfo && (
+            <TextButton color={theme.textMuted} onPress={() => onEditInfo(material)}>
+              정보 수정
+            </TextButton>
+          )}
+        </View>
+      )}
     </SheetModal>
   );
 }
@@ -233,6 +296,7 @@ const styles = StyleSheet.create({
   qtyInput: { flex: 1, height: 56, borderRadius: 14, textAlign: 'center', fontSize: 24, fontWeight: '800' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minWidth: 52, height: 44, paddingHorizontal: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  slotChip: { minWidth: 96, maxWidth: 160, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, borderWidth: 1.5, alignItems: 'center' },
   memoRow: { flexDirection: 'row', gap: 8, marginTop: 14 },
   input: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   dateBtn: { borderRadius: 12, paddingHorizontal: 14, justifyContent: 'center' },

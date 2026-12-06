@@ -86,7 +86,7 @@ export default function SiteListScreen() {
                   <Badge type="blue" badgeStyle="weak" size="small">{WORK_TYPE_LABEL[s.workType]}</Badge>
                 </View>
                 <Text style={{ color: theme.textMuted, fontSize: 12.5, marginTop: 6 }}>
-                  구역 {s.zoneCount} · 자재 {s.materialCount}줄
+                  자재 {s.materialCount}종 · 구역 {s.zoneCount}
                 </Text>
                 <Text style={{ color: theme.textMuted, fontSize: 11.5, marginTop: 4 }}>{timeLabel(s.lastActivityAt)} 수정</Text>
               </Pressable>

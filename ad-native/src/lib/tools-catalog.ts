@@ -14,5 +14,5 @@ export interface ToolEntry {
 
 export const TOOLS: ToolEntry[] = [
   { id: 'film-cut', emojiCode: TE.art, name: '필름 재단', desc: '조각 치수를 넣으면 배치도와 필요한 필름 길이를 계산', route: 'FilmProjects' },
-  { id: 'site-memo', emojiCode: TE.folder, name: '현장 자재 메모', desc: '구역별 자재 수량·상태·사진을 기록 (옥상방수·주차장 바닥)', route: 'SiteList' },
+  { id: 'site-memo', emojiCode: TE.folder, name: '현장 자재 메모', desc: '현장 자재를 등록하고 구역에 나눠 쓴 양·남은 양을 기록 (옥상방수·주차장 바닥)', route: 'SiteList' },
 ];

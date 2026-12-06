@@ -1,4 +1,15 @@
-import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -81,4 +92,16 @@ export class UpdateSettingsDto {
   @ArrayMaxSize(100)
   @IsString({ each: true })
   excludedSymbols: string[];
+}
+
+export class HistoryDto {
+  @ApiPropertyOptional({ description: '소급 시작일 (기본 2026-07-01)', example: '2026-07-01' })
+  @IsOptional()
+  @Matches(DATE_RE, { message: DATE_MSG })
+  since?: string;
+
+  @ApiPropertyOptional({ description: 'true면 확인된 구간을 저장, 생략·false면 미리보기만' })
+  @IsOptional()
+  @IsBoolean()
+  apply?: boolean;
 }

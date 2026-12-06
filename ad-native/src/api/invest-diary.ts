@@ -70,7 +70,34 @@ export interface CollectResultDto {
   errors: string[];
 }
 
+export interface HistorySymbolDto {
+  symbol: string;
+  candleDays: number;
+  from: string | null;
+  to: string | null;
+  verifiedFrom: string | null;
+  mismatches: string[];
+  finalQuantity: number | null;
+  currentQuantity: number;
+  finalAvgPrice: number | null;
+  tossAvgPrice: number;
+  avgTrusted: boolean;
+  saved: number;
+}
+
+export interface HistoryReportDto {
+  since: string;
+  applied: boolean;
+  ledgerThrough: string | null;
+  sources: { ledger: number; laofusTrades: number; vrFills: number; spacexEntries: number };
+  unmatchedLedgerNames: string[];
+  skippedEntries: string[];
+  symbols: HistorySymbolDto[];
+}
+
 export const investDiaryApi = {
+  history: (apply: boolean, since?: string) =>
+    api.post<HistoryReportDto>('/invest-diary/history', { apply, since }, { timeout: 120000 }).then((r) => r.data),
   days: (dto: { from?: string; to?: string; limit?: number }) =>
     api.post<DaySummaryDto[]>('/invest-diary/days', dto).then((r) => r.data),
   day: (date: string) => api.post<DayDetailDto>('/invest-diary/day', { date }).then((r) => r.data),

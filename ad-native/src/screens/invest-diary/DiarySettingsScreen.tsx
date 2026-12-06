@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QueryError from '../../components/common/QueryError';
 import Loader from '../../components/ui/Loader';
 import Button from '../../components/ui/Button';
-import { investDiaryApi } from '../../api/invest-diary';
+import { investDiaryApi, type HistoryReportDto } from '../../api/invest-diary';
 import { getErrorMessage } from '../../lib/error';
 import { useTheme } from '../../lib/theme';
 
@@ -26,6 +26,7 @@ export default function DiarySettingsScreen() {
   const theme = useTheme();
   const qc = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
+  const [report, setReport] = useState<HistoryReportDto | null>(null);
   const q = useQuery({ queryKey: ['invest-diary', 'settings'], queryFn: investDiaryApi.settings });
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['invest-diary'] });
@@ -41,6 +42,15 @@ export default function DiarySettingsScreen() {
       void refresh();
     },
     onError: (e) => setMessage(getErrorMessage(e, '수집하지 못했어요')),
+  });
+
+  const history = useMutation({
+    mutationFn: (apply: boolean) => investDiaryApi.history(apply),
+    onSuccess: (r) => {
+      setReport(r);
+      if (r.applied) void refresh();
+    },
+    onError: (e) => setMessage(getErrorMessage(e, '소급하지 못했어요')),
   });
 
   if (q.isLoading) return <Loader size="large" />;
@@ -85,6 +95,53 @@ export default function DiarySettingsScreen() {
       <Text style={{ color: theme.textMuted, fontSize: 11.5, lineHeight: 17 }}>
         과거 시세만 채워요. 그때의 보유 수량·평단은 알 수 없어 비워 둡니다.
       </Text>
+      <Text style={[styles.section, { color: theme.textMuted }]}>과거 소급 (2026-07-01부터)</Text>
+      <View style={[styles.card, { backgroundColor: theme.card }]}>
+        <Text style={{ color: theme.textMuted, fontSize: 12, lineHeight: 18 }}>
+          원장과 라오어·VR·모으기 거래로 과거 보유 수량·평단을 복원하고, 현재 토스 보유·계좌 스냅샷과 맞는 구간만 저장해요. 미리보기는 저장하지 않아요.
+        </Text>
+        <Button display="full" size="medium" style="weak" loading={history.isPending} onPress={() => history.mutate(false)}>
+          미리보기
+        </Button>
+        <Button display="full" size="medium" loading={history.isPending} onPress={() => history.mutate(true)}>
+          확인된 구간 저장
+        </Button>
+        {report && (
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.text, fontSize: 13, fontWeight: '800' }}>
+              {report.applied ? '저장 결과' : '미리보기 결과'} · 원장 {report.ledgerThrough ?? '없음'}까지
+            </Text>
+            <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>
+              거래 원천 — 원장 {report.sources.ledger} · 라오어 {report.sources.laofusTrades} · VR {report.sources.vrFills} · 모으기 {report.sources.spacexEntries}
+            </Text>
+            {report.symbols.map((s) => (
+              <View key={s.symbol} style={[styles.reportRow, { backgroundColor: theme.bg }]}>
+                <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: '800' }}>
+                  {s.symbol} · {s.verifiedFrom ? `${s.verifiedFrom}부터 확인됨` : '확인 못 함 (시세만)'}
+                </Text>
+                <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>
+                  복원 {s.finalQuantity ?? '—'}주 / 토스 {s.currentQuantity}주 · 평단 {s.finalAvgPrice ?? '—'} / {s.tossAvgPrice}
+                  {s.avgTrusted ? '' : ' (평단 불일치 → 평단·손익 저장 안 함)'}
+                </Text>
+                {s.mismatches.map((m) => (
+                  <Text key={m} style={{ color: theme.danger, fontSize: 11 }}>
+                    {m}
+                  </Text>
+                ))}
+                {report.applied && <Text style={{ color: theme.textMuted, fontSize: 11 }}>{s.saved}일 저장</Text>}
+              </View>
+            ))}
+            {report.unmatchedLedgerNames.length > 0 && (
+              <Text style={{ color: theme.textMuted, fontSize: 11 }}>제외된 원장 종목: {report.unmatchedLedgerNames.join(', ')}</Text>
+            )}
+            {report.skippedEntries.map((m) => (
+              <Text key={m} style={{ color: theme.danger, fontSize: 11 }}>
+                {m}
+              </Text>
+            ))}
+          </View>
+        )}
+      </View>
       {message && <Text style={{ color: theme.brand, fontSize: 13, fontWeight: '700' }}>{message}</Text>}
     </ScrollView>
   );
@@ -104,5 +161,6 @@ const styles = StyleSheet.create({
   section: { fontSize: 12, fontWeight: '700', marginTop: 4, marginLeft: 4 },
   card: { borderRadius: 18, padding: 16, gap: 12 },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  reportRow: { borderRadius: 12, padding: 12, gap: 3 },
   toggleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
 });

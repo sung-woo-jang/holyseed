@@ -108,6 +108,20 @@ export class InvestDiaryToolsMcpService {
     );
 
     registerTool(
+      'invest_diary_history',
+      {
+        title: '투자일기 과거 소급',
+        description:
+          '과거(기본 2026-07-01~) 시세와 내 보유 수량·평단을 소급. 원장+라오어·VR·모으기 거래로 일별 보유를 복원하고 현재 토스 보유·계좌 스냅샷과 대조해, 어긋남이 없다고 확인된 구간부터만 저장한다. apply 생략·false면 미리보기(저장 안 함, 종목별 verifiedFrom·mismatches 리포트). 확인 안 된 구간은 시세만 저장.',
+        inputSchema: {
+          since: DATE.optional().describe('소급 시작일 (기본 2026-07-01)'),
+          apply: z.boolean().optional().describe('true면 저장, 생략하면 미리보기'),
+        },
+      },
+      (args) => run(async (api) => this.unwrap(await api.post('/invest-diary/history', args, { timeout: 120000 }))),
+    );
+
+    registerTool(
       'invest_diary_settings',
       {
         title: '투자일기 설정',

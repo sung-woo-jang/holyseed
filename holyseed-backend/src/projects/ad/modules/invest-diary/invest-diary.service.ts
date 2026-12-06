@@ -112,7 +112,7 @@ export class InvestDiaryService {
 
   // ───────── 설정 ─────────
 
-  private async getSettingRow(): Promise<InvestSetting> {
+  async getSettingRow(): Promise<InvestSetting> {
     const [row] = await this.settingRepo.find({ order: { id: 'ASC' }, take: 1 });
     if (row) return row;
     return this.settingRepo.save(this.settingRepo.create({ excludedSymbols: [] }));
@@ -212,7 +212,7 @@ export class InvestDiaryService {
     return result;
   }
 
-  private async upsertQuote(date: string, symbol: string, values: Partial<InvestQuote>): Promise<void> {
+  async upsertQuote(date: string, symbol: string, values: Partial<InvestQuote>): Promise<void> {
     const write = async () => {
       const row =
         (await this.quoteRepo.findOne({ where: { date, symbol } })) ?? this.quoteRepo.create({ date, symbol });

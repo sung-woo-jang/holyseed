@@ -10,7 +10,8 @@ import { numeric } from '../../../common/numeric.transformer';
  */
 @Entity('invest_quotes', { schema: 'ad' })
 @Index(['date', 'symbol'], { unique: true })
-@Index(['symbol', 'date'])
+// TypeORM은 인덱스 이름을 컬럼을 정렬해 해시하므로 (date, symbol)과 (symbol, date)가 같은 이름이 돼 충돌한다 — 이름을 직접 지정
+@Index('IDX_invest_quotes_symbol_date', ['symbol', 'date'])
 export class InvestQuote extends BaseEntity {
   @ApiProperty({ description: '미국 거래일', example: '2026-12-04' })
   @Column({ type: 'date' })

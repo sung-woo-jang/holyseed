@@ -6,12 +6,13 @@ import { McpController } from './mcp.controller';
 import { McpService } from './mcp.service';
 import { McpTokenController } from './mcp-token.controller';
 import { McpTokenService } from './mcp-token.service';
+import { InvestDiaryToolsMcpService } from './invest-diary-tools.service';
 import { OwnerToolsMcpService } from './owner-tools.service';
 import { SiteMemoToolsMcpService } from './site-memo-tools.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([McpToken]), JwtModule],
   controllers: [McpController, McpTokenController],
-  providers: [McpService, McpTokenService, OwnerToolsMcpService, SiteMemoToolsMcpService],
+  providers: [McpService, McpTokenService, OwnerToolsMcpService, SiteMemoToolsMcpService, InvestDiaryToolsMcpService],
 })
 export class AdMcpModule {}

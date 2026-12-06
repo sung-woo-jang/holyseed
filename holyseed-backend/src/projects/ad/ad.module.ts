@@ -18,6 +18,7 @@ import { WorklogModule } from './modules/worklog/worklog.module';
 import { ExpenseModule } from './modules/expense/expense.module';
 import { SpacexModule } from './modules/spacex/spacex.module';
 import { SiteMemoModule } from './modules/site-memo/site-memo.module';
+import { InvestDiaryModule } from './modules/invest-diary/invest-diary.module';
 import { YtdlModule } from './modules/ytdl/ytdl.module';
 
 @Module({
@@ -41,6 +42,7 @@ import { YtdlModule } from './modules/ytdl/ytdl.module';
     ExpenseModule,
     SpacexModule,
     SiteMemoModule,
+    InvestDiaryModule,
     YtdlModule,
   ],
 })

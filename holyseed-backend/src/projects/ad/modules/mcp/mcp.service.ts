@@ -8,6 +8,7 @@ import axios, { AxiosInstance } from 'axios';
 import { z } from 'zod';
 import { AdUser } from '../users/entities/ad-user.entity';
 import { McpToken } from './entities/mcp-token.entity';
+import { InvestDiaryToolsMcpService } from './invest-diary-tools.service';
 import { OwnerToolsMcpService } from './owner-tools.service';
 import { SiteMemoToolsMcpService } from './site-memo-tools.service';
 
@@ -30,6 +31,7 @@ export class McpService {
     private readonly tokenRepo: Repository<McpToken>,
     private readonly ownerTools: OwnerToolsMcpService,
     private readonly siteMemoTools: SiteMemoToolsMcpService,
+    private readonly investDiaryTools: InvestDiaryToolsMcpService,
   ) {}
 
   /** 토큰 → 소유 계정 조회. 없으면 null (컨트롤러가 404 처리) */
@@ -534,6 +536,7 @@ export class McpService {
     const ownerEmail = (this.configService.get('MCP_OWNER_EMAIL') || '').toLowerCase();
     if (ownerEmail && user.email.toLowerCase() === ownerEmail) {
       this.ownerTools.registerTools(server, () => this.getApi(user));
+      this.investDiaryTools.registerTools(server, () => this.getApi(user));
     }
 
     return server;

@@ -70,34 +70,7 @@ export interface CollectResultDto {
   errors: string[];
 }
 
-export interface HistorySymbolDto {
-  symbol: string;
-  candleDays: number;
-  from: string | null;
-  to: string | null;
-  verifiedFrom: string | null;
-  mismatches: string[];
-  finalQuantity: number | null;
-  currentQuantity: number;
-  finalAvgPrice: number | null;
-  tossAvgPrice: number;
-  avgTrusted: boolean;
-  saved: number;
-}
-
-export interface HistoryReportDto {
-  since: string;
-  applied: boolean;
-  ledgerThrough: string | null;
-  sources: { ledger: number; laofusTrades: number; vrFills: number; spacexEntries: number };
-  unmatchedLedgerNames: string[];
-  skippedEntries: string[];
-  symbols: HistorySymbolDto[];
-}
-
 export const investDiaryApi = {
-  history: (apply: boolean, since?: string) =>
-    api.post<HistoryReportDto>('/invest-diary/history', { apply, since }, { timeout: 120000 }).then((r) => r.data),
   days: (dto: { from?: string; to?: string; limit?: number }) =>
     api.post<DaySummaryDto[]>('/invest-diary/days', dto).then((r) => r.data),
   day: (date: string) => api.post<DayDetailDto>('/invest-diary/day', { date }).then((r) => r.data),
@@ -106,8 +79,7 @@ export const investDiaryApi = {
   saveEntry: (dto: { date: string; content?: string; photos?: string[] }) =>
     api.post<InvestEntryDto>('/invest-diary/entry', dto).then((r) => r.data),
   removeEntry: (date: string) => api.post('/invest-diary/entry/delete', { date }).then((r) => r.data),
-  collect: (backfillDays?: number) =>
-    api.post<CollectResultDto>('/invest-diary/collect', backfillDays ? { backfillDays } : {}, { timeout: 60000 }).then((r) => r.data),
+  collect: () => api.post<CollectResultDto>('/invest-diary/collect', {}, { timeout: 60000 }).then((r) => r.data),
   settings: () => api.get<InvestSettingsDto>('/invest-diary/settings').then((r) => r.data),
   updateSettings: (excludedSymbols: string[]) =>
     api.post<InvestSettingsDto>('/invest-diary/settings', { excludedSymbols }).then((r) => r.data),

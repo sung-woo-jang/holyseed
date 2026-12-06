@@ -1,9 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Between, FindOptionsWhere, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { Between, DataSource, FindOptionsWhere, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 import { TossCandle, TossClientService, TossHoldingItem } from '@shared/toss/toss-client.service';
 import { InvestEntry, InvestQuote, InvestSetting } from './entities';
-import { CollectDto, DaysQueryDto, SaveEntryDto, SymbolHistoryDto } from './dto';
+import { DaysQueryDto, SaveEntryDto, SymbolHistoryDto } from './dto';
 
 export function kstDate(d: Date = new Date()): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(d);
@@ -99,8 +99,14 @@ export function summarizeDay(date: string, quotes: InvestQuote[], entry: InvestE
   };
 }
 
+/**
+ * 1 = 2026-12-06 초기화: 과거 채우기를 없애고 일기를 만든 날부터 새로 모으기로 해서,
+ * 그 전에 넣어 본 시세·일기를 한 번 비운다.
+ */
+const RESET_VERSION = 1;
+
 @Injectable()
-export class InvestDiaryService {
+export class InvestDiaryService implements OnModuleInit {
   private readonly logger = new Logger(InvestDiaryService.name);
 
   constructor(
@@ -108,7 +114,31 @@ export class InvestDiaryService {
     @InjectRepository(InvestEntry) private readonly entryRepo: Repository<InvestEntry>,
     @InjectRepository(InvestSetting) private readonly settingRepo: Repository<InvestSetting>,
     private readonly toss: TossClientService,
+    @InjectDataSource() private readonly ds: DataSource,
   ) {}
+
+  /** 데이터 초기화 — 설정의 reset_version이 RESET_VERSION보다 작을 때 한 번만. 여러 프로세스가 떠도 advisory lock으로 한 번만 돈다 */
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.ds.transaction(async (m) => {
+        await m.query(`SELECT pg_advisory_xact_lock(hashtext('invest_diary_reset'))`);
+        const [row] = await m.find(InvestSetting, { order: { id: 'ASC' }, take: 1 });
+        if (row && row.resetVersion >= RESET_VERSION) return;
+        const quotes = await m.createQueryBuilder().delete().from(InvestQuote).execute();
+        const entries = await m.createQueryBuilder().delete().from(InvestEntry).execute();
+        const s = row ?? m.create(InvestSetting, { excludedSymbols: [] });
+        s.resetVersion = RESET_VERSION;
+        s.lastCollectedAt = null;
+        s.lastCollectResult = null;
+        await m.save(s);
+        this.logger.log(
+          `투자일기 초기화(v${RESET_VERSION}): 시세 ${quotes.affected ?? 0}건·일기 ${entries.affected ?? 0}건 삭제`,
+        );
+      });
+    } catch (e) {
+      this.logger.error(`투자일기 초기화 실패: ${(e as Error).message}`);
+    }
+  }
 
   // ───────── 설정 ─────────
 
@@ -152,12 +182,9 @@ export class InvestDiaryService {
 
   /**
    * 토스 보유 종목의 마지막 완결 일봉을 (date, symbol) upsert.
-   * backfillDays를 주면 그만큼 과거 일봉도 시세만 채운다(보유 수량·평단은 과거 값을 몰라 비움).
-   * 보유 현황은 가장 최근 일봉 행에만 붙는다.
+   * 과거 채우기는 하지 않는다 — 일기는 만든 날부터 매일 모아 간다(2026-12-06 결정).
    */
-  async collect(
-    dto: CollectDto,
-  ): Promise<{ symbols: string[]; saved: number; latestDate: string | null; errors: string[] }> {
+  async collect(): Promise<{ symbols: string[]; saved: number; latestDate: string | null; errors: string[] }> {
     const settings = await this.getSettingRow();
     const holdings = (await this.toss.getHoldingsAll()).items.filter(
       (h) => Number(h.quantity) > 0 && !settings.excludedSymbols.includes(h.symbol),
@@ -170,19 +197,16 @@ export class InvestDiaryService {
     }
 
     const today = kstDate();
-    const count = Math.min((dto.backfillDays ?? 1) + 1, 200);
     const errors: string[] = [];
     let saved = 0;
     let latestDate: string | null = null;
 
     for (const h of holdings) {
       try {
-        const res = await this.toss.getCandles(h.symbol, '1d', Math.max(count, 5));
+        // 전일 종가(등락률)를 구하려고 며칠 받되 저장은 마지막 완결 일봉 하나만
+        const res = await this.toss.getCandles(h.symbol, '1d', 5);
         const rows = toCandleRows(res.candles, today);
-        const keep = dto.backfillDays ? rows.slice(-(dto.backfillDays + 0)) : rows.slice(-1);
-        const lastDate = rows.length ? rows[rows.length - 1].date : null;
-        for (const r of keep) {
-          const isLatest = r.date === lastDate;
+        for (const r of rows.slice(-1)) {
           await this.upsertQuote(r.date, h.symbol, {
             name: h.name,
             open: r.open,
@@ -192,10 +216,11 @@ export class InvestDiaryService {
             volume: r.volume,
             prevClose: r.prevClose,
             changeRate: r.changeRate,
-            ...(isLatest ? { ...holdingSnapshot(h, r.close), usdKrw } : {}),
+            ...holdingSnapshot(h, r.close),
+            usdKrw,
           });
           saved++;
-          if (isLatest && (!latestDate || r.date > latestDate)) latestDate = r.date;
+          if (!latestDate || r.date > latestDate) latestDate = r.date;
         }
       } catch (e) {
         errors.push(`${h.symbol}: ${(e as Error).message}`);

@@ -3,17 +3,8 @@ import { BadRequestException, Body, Controller, Get, Post, UploadedFiles, UseInt
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { FilesService } from '@shared/files/files.service';
-import {
-  CollectDto,
-  DateDto,
-  HistoryDto,
-  DaysQueryDto,
-  SaveEntryDto,
-  SymbolHistoryDto,
-  UpdateSettingsDto,
-} from './dto';
+import { DateDto, DaysQueryDto, SaveEntryDto, SymbolHistoryDto, UpdateSettingsDto } from './dto';
 import { InvestDiaryService } from './invest-diary.service';
-import { InvestHistoryService } from './invest-history.service';
 
 const ok = (message: string, data: unknown) => ({
   success: true,
@@ -29,7 +20,6 @@ const ok = (message: string, data: unknown) => ({
 export class InvestDiaryController {
   constructor(
     private readonly service: InvestDiaryService,
-    private readonly history: InvestHistoryService,
     private readonly files: FilesService,
   ) {}
 
@@ -77,17 +67,9 @@ export class InvestDiaryController {
   }
 
   @Post('collect')
-  @ApiOperation({ summary: '지금 수집 (+ backfillDays로 과거 시세 채우기)' })
-  async collect(@Body() dto: CollectDto) {
-    return ok('수집했습니다.', await this.service.collect(dto));
-  }
-
-  @Post('history')
-  @ApiOperation({
-    summary: '과거 시세·보유 이력 소급 — apply 없으면 미리보기(저장 안 함), 어긋남 없이 확인된 구간만 저장',
-  })
-  async rebuildHistory(@Body() dto: HistoryDto) {
-    return ok(dto.apply ? '소급 저장했습니다.' : '미리보기입니다. 저장하지 않았습니다.', await this.history.run(dto));
+  @ApiOperation({ summary: '지금 수집 — 보유 종목의 마지막 완결 일봉 (과거 채우기 없음)' })
+  async collect() {
+    return ok('수집했습니다.', await this.service.collect());
   }
 
   @Get('settings')

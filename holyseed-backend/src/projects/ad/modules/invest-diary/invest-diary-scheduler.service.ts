@@ -28,7 +28,7 @@ export class InvestDiarySchedulerService implements OnModuleInit {
 
   private async tick(): Promise<void> {
     try {
-      const r = await this.service.collect({});
+      const r = await this.service.collect();
       this.logger.log(`투자일기 수집 완료 — ${JSON.stringify(r)}`);
     } catch (e) {
       this.logger.error(`투자일기 수집 실패: ${(e as Error).message}`);

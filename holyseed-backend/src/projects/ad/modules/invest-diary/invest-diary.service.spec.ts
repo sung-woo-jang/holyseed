@@ -85,7 +85,7 @@ describe('InvestDiaryService.saveEntry', () => {
         return v;
       }),
     };
-    return { service: new InvestDiaryService({} as any, entryRepo, {} as any, {} as any), saved };
+    return { service: new InvestDiaryService({} as any, entryRepo, {} as any, {} as any, {} as any), saved };
   };
 
   it('미래 날짜는 거부', async () => {

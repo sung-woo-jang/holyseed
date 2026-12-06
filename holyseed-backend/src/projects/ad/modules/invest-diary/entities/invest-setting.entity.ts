@@ -12,4 +12,8 @@ export class InvestSetting extends BaseEntity {
 
   @Column({ name: 'last_collect_result', type: 'text', nullable: true })
   lastCollectResult: string | null;
+
+  /** 데이터 초기화 버전 — 기동 시 RESET_VERSION보다 작으면 시세·일기를 비우고 올린다(한 번만) */
+  @Column({ name: 'reset_version', type: 'int', default: 0 })
+  resetVersion: number;
 }

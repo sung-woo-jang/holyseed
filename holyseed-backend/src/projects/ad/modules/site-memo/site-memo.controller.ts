@@ -15,10 +15,12 @@ import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { FilesService } from '@shared/files/files.service';
 import { SiteMemoService } from './site-memo.service';
 import {
+  AdjustDto,
   CreateMaterialDto,
   CreatePresetDto,
   CreateSiteDto,
   CreateZoneDto,
+  DistributeDto,
   IdDto,
   ReorderDto,
   UpdateMaterialDto,
@@ -27,6 +29,7 @@ import {
   UpdateZoneDto,
   UsageDto,
   UsagesQueryDto,
+  UseDto,
 } from './dto';
 
 const ok = (message: string, data: unknown) => ({
@@ -63,13 +66,13 @@ export class SiteMemoController {
   }
 
   @Post('sites/detail')
-  @ApiOperation({ summary: '현장 상세 (구역 목록 + 구역별 자재 줄 수·다 쓴 줄 수)' })
+  @ApiOperation({ summary: '현장 상세 (현장 자재 + 칸별 집계, 현장 보관, 구역별 남은 자재)' })
   async siteDetail(@Body() dto: IdDto, @Request() req: any) {
     return ok('조회 성공', await this.service.siteDetail(dto.id, this.uid(req)));
   }
 
   @Post('sites/summary')
-  @ApiOperation({ summary: '현장 요약 (자재별 미사용·사용·총 + 카톡용 텍스트)' })
+  @ApiOperation({ summary: '현장 요약 (자재별 총·보관·구역별 남음·사용 + 카톡용 텍스트)' })
   async summary(@Body() dto: IdDto, @Request() req: any) {
     return ok('조회 성공', await this.service.summary(dto.id, this.uid(req)));
   }
@@ -81,7 +84,7 @@ export class SiteMemoController {
   }
 
   @Post('sites/:id/delete')
-  @ApiOperation({ summary: '현장 삭제 (구역·자재 함께)' })
+  @ApiOperation({ summary: '현장 삭제 (구역·자재·기록 함께)' })
   async deleteSite(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
     await this.service.deleteSite(id, this.uid(req));
     return ok('삭제했습니다.', null);
@@ -95,7 +98,7 @@ export class SiteMemoController {
   }
 
   @Post('zones/detail')
-  @ApiOperation({ summary: '구역 상세 (자재 목록 + 자재별 미사용·사용·총)' })
+  @ApiOperation({ summary: '구역 상세 (이 구역에 나눈 자재 + 현장 보관에서 가져올 수 있는 자재)' })
   async zoneDetail(@Body() dto: IdDto, @Request() req: any) {
     return ok('조회 성공', await this.service.zoneDetail(dto.id, this.uid(req)));
   }
@@ -114,51 +117,69 @@ export class SiteMemoController {
   }
 
   @Post('zones/:id/delete')
-  @ApiOperation({ summary: '구역 삭제 (자재 함께)' })
+  @ApiOperation({ summary: '구역 삭제 (남은 수량은 현장 보관으로 돌아감)' })
   async deleteZone(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
     await this.service.deleteZone(id, this.uid(req));
     return ok('삭제했습니다.', null);
   }
 
-  // 자재
+  // 자재 (현장 단위)
   @Post('materials/create')
-  @ApiOperation({ summary: '자재 추가' })
+  @ApiOperation({ summary: '현장 자재 등록 — 처음 수량은 현장 보관으로' })
   async createMaterial(@Body() dto: CreateMaterialDto, @Request() req: any) {
-    return ok('자재를 추가했습니다.', await this.service.createMaterial(dto, this.uid(req)));
+    return ok('자재를 등록했습니다.', await this.service.createMaterial(dto, this.uid(req)));
+  }
+
+  @Post('materials/detail')
+  @ApiOperation({ summary: '자재 상세 (칸별 남음·사용 + 현장 구역 목록)' })
+  async materialDetail(@Body() dto: IdDto, @Request() req: any) {
+    return ok('조회 성공', await this.service.materialDetail(dto.id, this.uid(req)));
   }
 
   @Post('materials/:id/update')
-  @ApiOperation({ summary: '자재 수정 (이름·규격·단위·메모·사진·구역 이동. 수량을 직접 고치면 보정 기록이 남음)' })
+  @ApiOperation({ summary: '자재 수정 (이름·규격·단위·메모·사진)' })
   async updateMaterial(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateMaterialDto, @Request() req: any) {
     return ok('수정했습니다.', await this.service.updateMaterial(id, dto, this.uid(req)));
   }
 
   @Post('materials/:id/use')
-  @ApiOperation({ summary: '자재 사용 기록 — 미사용 수량에서 amount만큼 차감' })
-  async useMaterial(@Param('id', ParseIntPipe) id: number, @Body() dto: UsageDto, @Request() req: any) {
+  @ApiOperation({ summary: '사용 기록 — zoneId 칸(없으면 현장 보관)에서 amount만큼 차감' })
+  async useMaterial(@Param('id', ParseIntPipe) id: number, @Body() dto: UseDto, @Request() req: any) {
     return ok('사용을 기록했습니다.', await this.service.useMaterial(id, dto, this.uid(req)));
   }
 
   @Post('materials/:id/restock')
-  @ApiOperation({ summary: '자재 입고 기록 — 미사용 수량에 amount만큼 추가' })
+  @ApiOperation({ summary: '입고 기록 — 현장 보관에 amount만큼 추가' })
   async restockMaterial(@Param('id', ParseIntPipe) id: number, @Body() dto: UsageDto, @Request() req: any) {
     return ok('입고를 기록했습니다.', await this.service.restockMaterial(id, dto, this.uid(req)));
   }
 
+  @Post('materials/:id/distribute')
+  @ApiOperation({ summary: '나누기·옮기기 — 칸 사이 이동(현장 보관↔구역, 구역↔구역)을 한 번에' })
+  async distribute(@Param('id', ParseIntPipe) id: number, @Body() dto: DistributeDto, @Request() req: any) {
+    return ok('나눴습니다.', await this.service.distribute(id, dto, this.uid(req)));
+  }
+
+  @Post('materials/:id/adjust')
+  @ApiOperation({ summary: '칸 수량 보정 — 실제 남은 양으로 맞추고 차이를 보정 기록으로' })
+  async adjustMaterial(@Param('id', ParseIntPipe) id: number, @Body() dto: AdjustDto, @Request() req: any) {
+    return ok('맞췄습니다.', await this.service.adjustMaterial(id, dto, this.uid(req)));
+  }
+
   @Post('usages')
-  @ApiOperation({ summary: '사용·입고 기록 목록 (materialId / zoneId / siteId 중 하나로 범위 지정, 최신순)' })
+  @ApiOperation({ summary: '기록 목록 (materialId / zoneId / siteId 중 하나로 범위 지정, 최신순)' })
   async listUsages(@Body() dto: UsagesQueryDto, @Request() req: any) {
     return ok('조회 성공', await this.service.listUsages(dto, this.uid(req)));
   }
 
   @Post('usages/:id/undo')
-  @ApiOperation({ summary: '사용·입고 기록 되돌리기 (수량 원상복구 후 기록 삭제)' })
+  @ApiOperation({ summary: '기록 되돌리기 (칸 수량 원상복구 후 기록 삭제)' })
   async undoUsage(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
     return ok('되돌렸습니다.', await this.service.undoUsage(id, this.uid(req)));
   }
 
   @Post('materials/:id/delete')
-  @ApiOperation({ summary: '자재 삭제' })
+  @ApiOperation({ summary: '자재 삭제 (칸·기록 함께)' })
   async deleteMaterial(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
     await this.service.deleteMaterial(id, this.uid(req));
     return ok('삭제했습니다.', null);

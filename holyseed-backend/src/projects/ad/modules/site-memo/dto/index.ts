@@ -130,7 +130,7 @@ export class ReorderDto {
 }
 
 export class CreateMaterialDto {
-  @ApiProperty() @IsInt() zoneId: number;
+  @ApiProperty({ description: '현장 id' }) @IsInt() siteId: number;
 
   @ApiProperty({ example: '우레탄 중도' })
   @IsString()
@@ -145,7 +145,7 @@ export class CreateMaterialDto {
   @Transform(trim)
   spec?: string;
 
-  @ApiPropertyOptional({ example: 3 })
+  @ApiPropertyOptional({ example: 40, description: '처음 들어온 수량 — 전부 현장 보관으로 들어간다' })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
@@ -176,12 +176,6 @@ export class CreateMaterialDto {
 }
 
 export class UpdateMaterialDto {
-  /** 다른 구역으로 옮기기 */
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsInt()
-  zoneId?: number;
-
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -195,13 +189,6 @@ export class UpdateMaterialDto {
   @MaxLength(100)
   @Transform(trim)
   spec?: string | null;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  @Max(100000)
-  quantity?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -226,13 +213,7 @@ export class UpdateMaterialDto {
   photos?: PhotoDto[];
 }
 
-export class UsageDto {
-  @ApiProperty({ example: 3, description: '쓴(들어온) 수량 — 0보다 커야 함' })
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0.01)
-  @Max(100000)
-  amount: number;
-
+class RecordBaseDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -240,10 +221,69 @@ export class UsageDto {
   @Transform(trim)
   memo?: string;
 
-  @ApiPropertyOptional({ example: '2026-12-03', description: '쓴 날 (기본: 오늘)' })
+  @ApiPropertyOptional({ example: '2026-12-03', description: '기록할 날 (기본: 오늘)' })
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '날짜는 YYYY-MM-DD 형식이어야 합니다.' })
   usedOn?: string;
+}
+
+/** 입고 — 늘 현장 보관으로 들어온다 */
+export class UsageDto extends RecordBaseDto {
+  @ApiProperty({ example: 3, description: '들어온(쓴) 수량 — 0보다 커야 함' })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100000)
+  amount: number;
+}
+
+/** 사용 — 어느 칸에서 썼는지 (zoneId 없거나 null = 현장 보관) */
+export class UseDto extends UsageDto {
+  @ApiPropertyOptional({ description: '쓴 구역 id — 없거나 null이면 현장 보관에서 차감', nullable: true })
+  @IsOptional()
+  @IsInt()
+  zoneId?: number | null;
+}
+
+export class MoveItemDto {
+  @ApiPropertyOptional({ description: '보내는 칸 구역 id (null = 현장 보관)', nullable: true })
+  @IsOptional()
+  @IsInt()
+  fromZoneId?: number | null;
+
+  @ApiPropertyOptional({ description: '받는 칸 구역 id (null = 현장 보관)', nullable: true })
+  @IsOptional()
+  @IsInt()
+  toZoneId?: number | null;
+
+  @ApiProperty({ example: 4 })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100000)
+  amount: number;
+}
+
+/** 나누기·옮기기 — 여러 칸 이동을 한 번에 (순서대로 적용, 하나라도 모자라면 전부 취소) */
+export class DistributeDto extends RecordBaseDto {
+  @ApiProperty({ type: [MoveItemDto] })
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => MoveItemDto)
+  moves: MoveItemDto[];
+}
+
+/** 칸 수량을 직접 맞춤 — 차이만큼 보정 기록 */
+export class AdjustDto extends RecordBaseDto {
+  @ApiPropertyOptional({ description: '맞출 칸 구역 id (없거나 null = 현장 보관)', nullable: true })
+  @IsOptional()
+  @IsInt()
+  zoneId?: number | null;
+
+  @ApiProperty({ example: 10, description: '그 칸의 실제 남은 수량' })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000)
+  quantity: number;
 }
 
 export class UsagesQueryDto {

@@ -91,6 +91,7 @@ holyseed/
   - `src/projects/ad/modules/`의 `vr`(TQQQ 밸류 리밸런싱, **실주문 엔진 — laofus-backend :8001에서 LIVE**), `worklog`(근무일지·급여), `expense`(지출, Claude MCP로만 사용), `spacex`(스페이스X 매수 기록)
   - 경로 `/api/ad/vr·worklog·expense·spacex`, DB `ad` 스키마(마이그레이션 `MergeLabIntoAd`로 이동), 인증은 AD JWT 하나. `/api/lab/*`·`lab.holyseed.p-e.kr`은 제거됨
   - MCP: `/api/ad/mcp/:token`에 소유자 계정(`MCP_OWNER_EMAIL`)일 때만 VR·근무일지·지출 도구가 추가로 노출 (`ad/modules/mcp/owner-tools.service.ts`)
+  - 자산관리 MCP 기본 도구(`mcp.service.ts`)는 조회·추가·**수정**(`update_asset/transaction/recurring/category`)까지이고, **삭제 도구는 의도적으로 제외**(되돌릴 수 없어서 앱에서 직접). POST 외 GET/DELETE 요청은 405 (세션리스 서버)
   - **현장 자재 메모 (잡기능, 2026-12-02)**: `ad/modules/site-memo/`(`/api/ad/site-memo/*`, 계정별 데이터라 소유자 전용 아님). MCP 도구 16개(`site_memo_*`, 조회·추가·수정·사용/입고 기록·기록 되돌리기, 삭제·사진 업로드 제외)는 소유자 게이트 없이 모든 토큰에 노출 (`ad/modules/mcp/site-memo-tools.service.ts`)
   - **수량 모델 (2026-12-03)**: 상태(미개봉·사용 중 등) 없음. `quantity`=미사용, 사용은 `site_memo_usages`(USE/RESTOCK/ADJUST) 합계에서 계산, 총=미사용+사용. 등록 시 처음 수량을 넣고 쓸 때마다 `materials/:id/use`로 차감, 되돌리기는 `usages/:id/undo`
   - **nginx(ad 도메인)**: `/api/ad/vr`·`/api/laofus`는 :8001(실주문 프로세스), 나머지 `/api`는 :8000

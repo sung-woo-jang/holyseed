@@ -89,6 +89,11 @@ export class McpService {
     return res.data?.data ?? res.data;
   }
 
+  /** 수정용 body: 넘기지 않은(undefined) 항목은 빼서 그대로 두게 한다 */
+  private patch(fields: Record<string, unknown>) {
+    return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+  }
+
   private today(): string {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -255,9 +260,13 @@ export class McpService {
             .number()
             .optional()
             .describe('카테고리 id (list_categories로 확인). 대분류·소분류 아무 id나 가능 — 애매하면 대분류로.'),
+          costType: z
+            .enum(['FIXED', 'VARIABLE'])
+            .optional()
+            .describe('고정비/변동비 (지출에만 의미 있음, 생략하면 카테고리 기본값)'),
         },
       },
-      ({ type, amount, date, title, memo, categoryId }) =>
+      ({ type, amount, date, title, memo, categoryId, costType }) =>
         this.call(user, async (api, hid) =>
           this.unwrap(
             await api.post(`/households/${hid}/transactions`, {
@@ -267,6 +276,7 @@ export class McpService {
               title,
               memo,
               categoryId,
+              costType,
             }),
           ),
         ),
@@ -374,6 +384,147 @@ export class McpService {
         inputSchema: {},
       },
       () => this.call(user, async (api, hid) => this.unwrap(await api.get(`/households/${hid}/comparison/yearly`))),
+    );
+
+    // ── 조회 보강 ──
+    registerTool(
+      'get_cashflow',
+      {
+        title: '월별 현금흐름',
+        description: '기간 안의 월별 수입·지출·순수입·저축률을 조회합니다.',
+        inputSchema: {
+          from: z.string().describe('시작일 YYYY-MM-DD'),
+          to: z.string().describe('종료일 YYYY-MM-DD'),
+        },
+      },
+      ({ from, to }) =>
+        this.call(user, async (api, hid) => this.unwrap(await api.post(`/households/${hid}/cashflow`, { from, to }))),
+    );
+
+    registerTool(
+      'get_net_worth_at',
+      {
+        title: '특정일 순자산',
+        description: '기준 날짜 시점의 가구 총자산을 조회합니다 (자산별로 그 날짜까지의 최신 스냅샷을 합산).',
+        inputSchema: { date: z.string().describe('기준일 YYYY-MM-DD') },
+      },
+      ({ date }) =>
+        this.call(user, async (api, hid) => this.unwrap(await api.post(`/households/${hid}/net-worth-at`, { date }))),
+    );
+
+    registerTool(
+      'get_net_worth_timeseries',
+      {
+        title: '순자산 시계열',
+        description: '순자산 추이를 기간별로 조회합니다.',
+        inputSchema: { range: z.enum(['1Y', '3Y', '5Y', 'ALL']).describe('조회 기간') },
+      },
+      ({ range }) =>
+        this.call(user, async (api, hid) =>
+          this.unwrap(await api.post(`/households/${hid}/dashboard/timeseries`, { range })),
+        ),
+    );
+
+    registerTool(
+      'get_transaction',
+      {
+        title: '거래 상세',
+        description: '거래 한 건의 상세를 조회합니다. update_transaction 전에 현재 값을 확인할 때 쓰세요.',
+        inputSchema: { transactionId: z.number().describe('거래 id (list_transactions로 확인)') },
+      },
+      ({ transactionId }) =>
+        this.call(user, async (api) => this.unwrap(await api.get(`/transactions/${transactionId}`))),
+    );
+
+    // ── 수정 (삭제 도구는 의도적으로 제외) — 넘긴 항목만 바꾸고 나머지는 그대로 둔다 ──
+    registerTool(
+      'update_asset',
+      {
+        title: '자산 수정',
+        description:
+          '자산의 이름·자산군·메모·부채 여부를 수정합니다. 넘기지 않은 항목은 그대로 둡니다. 평가액은 upsert_snapshot으로 바꾸세요.',
+        inputSchema: {
+          assetId: z.number().describe('자산 id (list_assets로 확인)'),
+          name: z.string().optional().describe('자산명'),
+          category: z
+            .enum(['CASH', 'INVESTMENT', 'CRYPTO', 'REAL_ASSET', 'PENSION', 'DEBT'])
+            .optional()
+            .describe('자산군'),
+          isLiability: z.boolean().optional().describe('부채 여부'),
+          memo: z.string().optional().describe('메모 (비우려면 빈 문자열)'),
+        },
+      },
+      ({ assetId, ...fields }) =>
+        this.call(user, async (api) => this.unwrap(await api.post(`/assets/${assetId}/update`, this.patch(fields)))),
+    );
+
+    registerTool(
+      'update_transaction',
+      {
+        title: '거래 수정',
+        description:
+          '거래의 날짜·금액·제목·메모·카테고리·고정/변동 분류를 수정합니다. 넘기지 않은 항목은 그대로 둡니다.',
+        inputSchema: {
+          transactionId: z.number().describe('거래 id (list_transactions로 확인)'),
+          date: z.string().optional().describe('YYYY-MM-DD'),
+          type: z.enum(['INCOME', 'EXPENSE']).optional().describe('수입/지출'),
+          amount: z.number().optional().describe('금액 (원)'),
+          title: z.string().optional().describe('제목'),
+          memo: z.string().optional().describe('메모 (마크다운 가능, 비우려면 빈 문자열)'),
+          categoryId: z.number().optional().describe('카테고리 id (list_categories로 확인)'),
+          costType: z.enum(['FIXED', 'VARIABLE']).optional().describe('고정비/변동비 (지출에만 의미 있음)'),
+        },
+      },
+      ({ transactionId, ...fields }) =>
+        this.call(user, async (api) =>
+          this.unwrap(await api.post(`/transactions/${transactionId}/update`, this.patch(fields))),
+        ),
+    );
+
+    registerTool(
+      'update_recurring',
+      {
+        title: '정기 항목 수정',
+        description:
+          '정기 수입/지출의 이름·금액·결제일·카테고리·종료일을 수정합니다. 넘기지 않은 항목은 그대로 둡니다. 활성/중지는 toggle_recurring.',
+        inputSchema: {
+          recurringId: z.number().describe('정기 항목 id (list_recurring으로 확인)'),
+          title: z.string().optional().describe('항목 이름'),
+          type: z.enum(['INCOME', 'EXPENSE']).optional().describe('수입/지출'),
+          amount: z.number().optional().describe('금액 (원)'),
+          dayOfMonth: z.number().min(1).max(31).optional().describe('매월 결제일'),
+          categoryId: z.number().optional().describe('카테고리 id (list_categories로 확인)'),
+          endDate: z.string().optional().describe('종료일 YYYY-MM-DD'),
+        },
+      },
+      ({ recurringId, ...fields }) =>
+        this.call(user, async (api) =>
+          this.unwrap(await api.post(`/recurring/${recurringId}/update`, this.patch(fields))),
+        ),
+    );
+
+    registerTool(
+      'update_category',
+      {
+        title: '카테고리 수정',
+        description:
+          '거래 카테고리의 이름·아이콘·색상·상위 카테고리·기본 고정/변동 분류를 수정합니다. 넘기지 않은 항목은 그대로 둡니다.',
+        inputSchema: {
+          categoryId: z.number().describe('카테고리 id (list_categories로 확인)'),
+          name: z.string().optional().describe('카테고리명'),
+          icon: z.string().optional().describe('아이콘 — 이모지 문자 그대로'),
+          color: z.string().optional().describe('색상 hex 코드 (예: #3182F6)'),
+          parentId: z.number().optional().describe('상위 카테고리 id'),
+          defaultCostType: z
+            .enum(['FIXED', 'VARIABLE'])
+            .optional()
+            .describe('기본 분류 — EXPENSE 카테고리에서만 의미 있음'),
+        },
+      },
+      ({ categoryId, ...fields }) =>
+        this.call(user, async (api) =>
+          this.unwrap(await api.post(`/categories/${categoryId}/update`, this.patch(fields))),
+        ),
     );
 
     // 현장 자재 메모는 계정별 데이터라 소유자 게이트 없이 모든 토큰에 노출 (REST가 본인 데이터만 반환)

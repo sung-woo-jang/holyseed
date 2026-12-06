@@ -72,7 +72,8 @@ function Calendar({ onPickDate }: { onPickDate: (date: string) => void }) {
   const today = todayLocal();
   const [ym, setYm] = useState({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) });
   const from = `${ym.y}-${String(ym.m).padStart(2, '0')}-01`;
-  const to = `${ym.y}-${String(ym.m).padStart(2, '0')}-31`;
+  // 서버가 date 타입으로 받으므로 실제 말일을 보낸다 (11월 31일 같은 날짜는 500)
+  const to = `${ym.y}-${String(ym.m).padStart(2, '0')}-${String(new Date(ym.y, ym.m, 0).getDate()).padStart(2, '0')}`;
   const q = useQuery({ queryKey: ['invest-diary', 'month', from], queryFn: () => investDiaryApi.days({ from, to, limit: 62 }) });
   const byDate = new Map((q.data ?? []).map((d) => [d.date, d]));
   const cells = monthCells(ym.y, ym.m);

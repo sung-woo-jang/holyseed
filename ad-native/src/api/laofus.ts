@@ -9,6 +9,8 @@ export interface EngineStateDto {
   principal: string;
   cycleNo: number;
   cycleDone: boolean;
+  /** 일시정지 — 체결 회수만 하고 새 주문 없음 */
+  paused?: boolean;
   updatedAt: string;
 }
 
@@ -243,6 +245,51 @@ export interface LedgerSummaryDto {
   stocks: { name: string; real: number; held: boolean; n: number }[];
   counts: { records: number; pending: number; pendingAmt: number; firstDate: string | null; lastDate: string | null; unquoted: number };
 }
+
+export type OpsAction = 'start-cycle' | 'end-cycle' | 'pause' | 'resume' | 'run';
+export type OpsPhase = 'running' | 'paused' | 'waiting';
+
+export interface OpsOverviewDto {
+  phase: OpsPhase;
+  state: { cycleNo: number; t: number; quantity: number; avgPrice: number; cash: number; principal: number; cycleDone: boolean; paused: boolean };
+  lastCycle: { cycleNo: number; startDate: string; endDate: string | null; principal: number; profit: number | null; profitPct: number | null } | null;
+  pendingCount: number;
+  engineRunning: boolean;
+  liveProcess: boolean;
+  nextRunAt: string | null;
+  events: { id: number; ts: string; level: string; message: string }[];
+}
+
+export interface OpsCheckDto {
+  key: string;
+  ok: boolean;
+  label: string;
+  detail: string;
+}
+
+export interface OpsPreviewDto {
+  action: OpsAction;
+  phase: OpsPhase;
+  checks: OpsCheckDto[];
+  canRun: boolean;
+  /** 작업마다 다른 값 — 화면에서 필요한 키만 읽는다 */
+  preview: Record<string, number | string | null | undefined>;
+  lines?: string[];
+  checkedAt: string;
+}
+
+/** 운영 작업은 계좌 조회·dry-run 엔진을 돌려서 오래 걸릴 수 있다 */
+const OPS_TIMEOUT = 60_000;
+
+export const laofusOpsApi = {
+  overview: () => laofusApi.get<OpsOverviewDto>('/ops').then((r) => r.data),
+  preview: (action: OpsAction, principal?: number) =>
+    laofusApi.post<OpsPreviewDto>('/ops/preview', { action, principal }, { timeout: OPS_TIMEOUT }).then((r) => r.data),
+  execute: (action: OpsAction, principal?: number) =>
+    laofusApi
+      .post<{ message: string; lines?: string[] }>('/ops/execute', { action, principal }, { timeout: OPS_TIMEOUT })
+      .then((r) => r.data),
+};
 
 export const laofusRestApi = {
   candles: (range: '1m' | '3m' | 'all' = 'all') => laofusApi.get<CandlesDto>('/candles', { params: { range } }).then((r) => r.data),

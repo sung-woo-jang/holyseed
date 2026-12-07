@@ -300,6 +300,11 @@ export class LaofusEngineService {
         lines.push('사이클 종료 상태 — 종료');
         return lines;
       }
+      if (row.paused) {
+        await this.event('warn', '일시정지 상태 — 체결 회수만 하고 새 주문은 내지 않음', runId);
+        lines.push('일시정지 상태 — 새 주문 없음');
+        return lines;
+      }
       const s: ImuState = {
         cycle: row.cycleNo,
         T: Number(row.t),

@@ -27,6 +27,13 @@ export class LaofusEngineState {
   @Column({ name: 'cycle_done', default: false })
   cycleDone: boolean;
 
+  /**
+   * 일시정지 — true면 엔진 run()은 체결 회수(reconcile)만 하고 새 주문을 내지 않는다.
+   * 스케줄러·계좌 일별 스냅샷은 그대로 돈다. 앱 운영 화면(/api/laofus/ops)에서 켜고 끈다.
+   */
+  @Column({ default: false })
+  paused: boolean;
+
   /** @deprecated 20분할 온주 LOC 전환 이후 미사용 — lastBuyDecisionUsDate/lastSellDecisionUsDate로 분리됨. 과거 데이터 보존용으로 컬럼만 유지 */
   @Column({ name: 'last_decision_us_date', type: 'varchar', length: 10, nullable: true })
   lastDecisionUsDate: string | null;

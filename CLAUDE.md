@@ -86,6 +86,7 @@ holyseed/
   - **⚠️ LIVE 운용 중 (2026-07-15~)**: pm2 `laofus-backend`가 상시 가동하며 실주문 담당. `.env`는 항상 `LAOFUS_LIVE=false`/`LAOFUS_SCHEDULER=false`(안전 기본값) — LIVE는 `ecosystem.local.config.js`의 pm2 env 주입으로만
   - `laofus-backend`는 8001 포트 전용(holyseed-backend 8000과 분리, 2026-07-23 포트충돌 크래시 수정). ad-hoc `nest dev`(8000)는 `holyseed-backend`와 충돌하니 그쪽을 `pm2 stop`. 백엔드 수정 반영은 `yarn workspace @holyseed/backend build && pm2 delete laofus-backend && pm2 start ecosystem.local.config.js --only laofus-backend` (단순 `pm2 restart`는 pm2가 캐싱한 구 env를 재사용해 LIVE/SCHEDULER가 조용히 꺼진 채 남을 수 있음 — 2026-07-23 실제 발생)
   - **주의**: 무매 잔금은 `laofus.engine_state.cash` 기준 (계좌 예수금 아님). 계좌-DB 보유수량 불일치 시 엔진이 주문 중단
+  - **앱 운영 화면 (2026-12-07)**: 앱 무한매수 개요 [운영 ›]에서 일시정지/재개·사이클 종료·새 사이클 시작·지금 실행(실주문). `/api/laofus/ops/*`(소유자 전용, `services/ops.service.ts`) — 미리보기(계좌 점검) → 확인 창 → 실행, 실행 때 점검 재검사. 일시정지 = `engine_state.paused`(체결 회수만). 새 사이클 최소 원금 = SOXL 현재가 × 48, 예수금 − 원금이 VR Pool 아래면 거부. VR은 앱 "지금 실행" 없음(예약 실행 + V 갱신만)
   - 방법론 문서·운용 규칙: `docs/laofus/README.md` 필독. 시드: `yarn laofus:seed`. (웹 대시보드는 2026-10-01 초기화됨 — 무한매수법은 앱 라오어 탭에서 확인)
 - **lab은 ad로 합쳐짐 (2026-10-01)**: 예전 `lab` 프로젝트(`/api/lab/*`, `lab` 스키마, lab 로그인)는 없어지고 모듈이 AD 프로젝트로 이동
   - `src/projects/ad/modules/`의 `vr`(TQQQ 밸류 리밸런싱, **실주문 엔진 — laofus-backend :8001에서 LIVE**), `worklog`(근무일지·급여), `expense`(지출, Claude MCP로만 사용), `spacex`(스페이스X 매수 기록)

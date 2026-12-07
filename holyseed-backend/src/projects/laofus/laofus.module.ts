@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { TossModule } from '@shared/toss/toss.module';
 import { LaofusController } from './laofus.controller';
+import { LaofusOpsController } from './laofus-ops.controller';
+import { LaofusOpsService } from './services/ops.service';
 import { LaofusEngineService } from './services/engine.service';
 import { LaofusStatusService } from './services/status.service';
 import { LaofusLiveService } from './services/live.service';
@@ -36,7 +38,14 @@ import { VrFill } from '@/projects/ad/modules/vr/entities/vr-fill.entity';
     ]),
     TossModule,
   ],
-  controllers: [LaofusController],
-  providers: [LaofusEngineService, LaofusStatusService, LaofusLiveService, LaofusLedgerService, LaofusSchedulerService],
+  controllers: [LaofusController, LaofusOpsController],
+  providers: [
+    LaofusEngineService,
+    LaofusStatusService,
+    LaofusLiveService,
+    LaofusLedgerService,
+    LaofusSchedulerService,
+    LaofusOpsService,
+  ],
 })
 export class LaofusModule {}

@@ -140,7 +140,8 @@ export default function LaofusHomeScreen({ navigation }: Props) {
   const live = engine?.mode === 'live';
   // 사이클이 종료돼 있으면 엔진은 매일 돌아도 주문을 내지 않는다 — 다음 실행·스케줄러 상태를 보여주면 오해하기 쉽다
   const cycleEnded = status?.state?.cycleDone === true;
-  const next = cycleEnded ? null : engine?.nextRuns?.[0] ?? null;
+  const paused = status?.state?.paused === true;
+  const next = cycleEnded || paused ? null : engine?.nextRuns?.[0] ?? null;
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -169,10 +170,20 @@ export default function LaofusHomeScreen({ navigation }: Props) {
 
       {engine && (
         <View style={[styles.engineBar, { backgroundColor: theme.card, borderColor: theme.border }]}>
-          {cycleEnded ? (
+          {cycleEnded || paused ? (
             <View style={styles.engineRow}>
-              <View style={[styles.dot, { backgroundColor: theme.textMuted }]} />
-              <Text style={{ color: theme.text, fontSize: 12.5 }}>사이클 종료 · 주문 없음</Text>
+              <View style={[styles.dot, { backgroundColor: '#FF7A1A' }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '700' }}>
+                  {cycleEnded ? `일시정지 · ${status?.state?.cycleNo ?? ''}차 종료` : `일시정지 · ${status?.state?.cycleNo ?? ''}차 진행 중 (T ${s?.T ?? 0})`}
+                </Text>
+                <Text style={{ color: theme.textMuted, fontSize: 11.5, marginTop: 2 }}>
+                  {cycleEnded ? '새 사이클을 시작할 때까지 주문 없음' : '체결 회수만 · 재개하면 다음 실행부터 주문'}
+                </Text>
+              </View>
+              <Pressable style={[styles.opsChip, { borderColor: theme.brand }]} onPress={() => navigation.navigate('LaofusOps')}>
+                <Text style={{ color: theme.brand, fontSize: 12.5, fontWeight: '700' }}>운영 ›</Text>
+              </Pressable>
             </View>
           ) : (
             <View style={styles.engineRow}>
@@ -181,6 +192,9 @@ export default function LaofusHomeScreen({ navigation }: Props) {
               <View style={[styles.liveBadge, { backgroundColor: live ? theme.danger : theme.bg }]}>
                 <Text style={{ color: live ? '#fff' : theme.text, fontSize: 11, fontWeight: '700' }}>{live ? 'LIVE' : 'DRY-RUN'}</Text>
               </View>
+              <Pressable style={[styles.opsChip, { borderColor: theme.brand }]} onPress={() => navigation.navigate('LaofusOps')}>
+                <Text style={{ color: theme.brand, fontSize: 12.5, fontWeight: '700' }}>운영 ›</Text>
+              </Pressable>
             </View>
           )}
           {next && (
@@ -263,6 +277,7 @@ const styles = StyleSheet.create({
   engineBar: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 12 },
   engineRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  opsChip: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
   liveBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, marginLeft: 'auto' },
   tileGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   tile: { width: '48%', borderWidth: 1, borderRadius: 12, padding: 12 },

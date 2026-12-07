@@ -51,6 +51,15 @@
     `start-new-cycle.ts`는 이 공식을 쓴다 — `engine.service.ts`의 `recordFill()` 내
     `cycleClosed` 분기(보유수량 정확히 0 전제, "총매도−총매수")와는 다른 공식이니 섞어 쓰지 말 것.
 
+**앱 운영 화면 (2026-12-07)**: 앱 전략 탭 → 무한매수 개요 엔진 바의 [운영 ›] → `LaofusOpsScreen`.
+백엔드는 `/api/laofus/ops`(GET 개요, POST `preview`·`execute` + `{action, principal?}`), `@OwnerOnly()`(익명 불가),
+로직은 `services/ops.service.ts`. 모든 작업은 미리보기(계좌 직접 조회 점검) → 확인 창 → 실행이고, `execute`는 같은 점검을
+다시 돌려 하나라도 ✗면 400으로 거부한다. 실행 기록은 `laofus.events`에 `[앱] …`.
+- 상태: 진행 중(`cycleDone=false, paused=false`) / 일시정지(`engine_state.paused=true` — `run()`은 체결 회수만, 새 주문 없음, 스케줄러·계좌 스냅샷은 계속) / 재개 대기(`cycleDone=true`, 화면엔 "일시정지 · N차 종료")
+- 작업: `pause`·`resume`(보유 일치·예수금 ≥ 잔금·LIVE) / `end-cycle`(대기 주문 0, end-cycle.ts와 같은 처리) / `start-cycle`(재개 대기에서만, 이월잔고는 기록 그대로) / `run`(미리보기 때 dry-run 줄, 실행 시 `run({live:true, force:true})`)
+- 새 사이클 점검: **최소 원금 = SOXL 현재가 × 48** (1회매수금의 절반으로 별지점가(평단의 약 1.2배)에서 1주 이상 사야 `computeBuyLocLegs`의 최소 1주 강행이 예산을 넘지 않음: 20×2×1.2), **예수금 − 원금 + 모으기 지출 ≥ VR 장부 Pool**(VR 몫 침범 금지), 보유 일치, 대기 주문 0, LIVE 프로세스
+- 스크립트(`laofus:end-cycle`·`laofus:new-cycle`)·서버 키 `/laofus/run`은 비상용으로 그대로 둔다
+
 **안전장치**: 계좌-DB 보유수량 불일치 시 주문 중단 / DB 다운 시 주문 없이 중단 / 멱등키(clientOrderId) 사용 / 스킵·오류 전부 Event 기록.
 
 ⚠️ **2026-07-23 사고**: `.env.production`에 `LAOFUS_LIVE=true`/`LAOFUS_SCHEDULER=true`가 그대로 박혀 있어, 조회 전용이어야 할 `holyseed-backend`(클러스터 2인스턴스, 8000)까지 이 값을 물려받아 **자체 라이브 스케줄(기본값 04:30/05:30, 창 20~35분 전)을 독자적으로 돌리고 있었음**. `reconcile()`에 동시성 락이 없어 클러스터 두 인스턴스가 같은 pending 주문을 거의 동시에 회수 처리하면서 2026-07-21 실제로 trade가 중복 기록(DB만, 실주문은 1회)되어 보유수량 불일치가 발생 → engine_state를 실제 계좌 기준으로 수동 정정(`laofus.events`에 기록). 재발 방지: `.env.production`은 `LAOFUS_LIVE=false`/`LAOFUS_SCHEDULER=false` 유지 필수 — 라이브는 오직 로컬 전용 `laofus-backend`(fork 1개, PORT 8001) pm2 env로만 켠다.

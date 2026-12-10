@@ -16,7 +16,11 @@ type Format = 'same' | 'image/jpeg' | 'image/png' | 'image/webp'
 
 interface Item {
   id: number
+  /** 브라우저가 열 수 있는 원본(HEIC를 못 여는 브라우저면 넣을 때 고화질 JPG로 바꿔 둔 것) */
   file: File
+  /** 사용자가 넣은 원래 파일 이름·용량 */
+  name: string
+  size: number
   /** EXIF 방향을 반영한 크기 */
   w: number
   h: number
@@ -91,9 +95,15 @@ const fmtBytes = (n: number) =>
 
 const extOf = (type: string) => (type === 'image/jpeg' ? 'jpg' : type === 'image/webp' ? 'webp' : 'png')
 
+const HEIC_TYPES = ['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence']
+/** 아이폰 사진(HEIC/HEIF). 윈도 등에선 type 이 비어 있어 확장자로도 본다 */
+const isHeicFile = (f: File) => HEIC_TYPES.includes(f.type.toLowerCase()) || /\.(heic|heif)$/i.test(f.name)
+
+/** '원본과 같게'면 JPG/PNG/WebP는 그대로, HEIC는 JPG, 그 밖(GIF·BMP 등)은 PNG */
 const outType = (format: Format, file: File): string => {
   if (format !== 'same') return format
-  return ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ? file.type : 'image/png'
+  if (['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return file.type
+  return isHeicFile(file) ? 'image/jpeg' : 'image/png'
 }
 
 const anchorOffset = (free: number, a: Anchor) => (a === 'start' ? 0 : a === 'end' ? free : free / 2)
@@ -221,8 +231,24 @@ function renderBlob(bitmap: ImageBitmap, plan: Plan, s: Settings, type: string):
 
 const decode = (file: File) => createImageBitmap(file, { imageOrientation: 'from-image' })
 
-const outName = (file: File, plan: Plan, type: string) =>
-  `${file.name.replace(/\.[^.]+$/, '') || 'image'}_${plan.outW}x${plan.outH}.${extOf(type)}`
+/**
+ * HEIC를 브라우저가 직접 못 열면(크롬·파이어폭스 등) 넣을 때 한 번만 고화질 JPG로 바꿔 둔다.
+ * 변환 라이브러리(약 3MB)는 HEIC를 넣을 때만 불러온다. 사파리는 직접 열려서 변환하지 않는다.
+ */
+async function toDecodable(file: File): Promise<{ file: File; bitmap: ImageBitmap }> {
+  try {
+    return { file, bitmap: await decode(file) }
+  } catch (e) {
+    if (!isHeicFile(file)) throw e
+  }
+  const { heicTo } = await import('heic-to')
+  const jpg = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.95 })
+  const converted = new File([jpg], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
+  return { file: converted, bitmap: await decode(converted) }
+}
+
+const outName = (name: string, plan: Plan, type: string) =>
+  `${name.replace(/\.[^.]+$/, '') || 'image'}_${plan.outW}x${plan.outH}.${extOf(type)}`
 
 function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -257,6 +283,8 @@ function ImageResize() {
   const [error, setError] = useState('')
   const [drag, setDrag] = useState(false)
   const [saving, setSaving] = useState<{ done: number; total: number } | null>(null)
+  /** 사진 넣는 중(HEIC 변환은 장당 1~3초 걸려서 진행률을 보여 준다) */
+  const [loading, setLoading] = useState<{ done: number; total: number; heic: boolean } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const itemsRef = useRef<Item[]>([])
   itemsRef.current = items
@@ -273,22 +301,34 @@ function ImageResize() {
     setError('')
     const added: Item[] = []
     const failed: string[] = []
-    for (const file of files) {
-      if (!file.type.startsWith('image/')) {
+    const heic = files.some(isHeicFile)
+    setLoading({ done: 0, total: files.length, heic })
+    for (const [i, file] of files.entries()) {
+      if (!file.type.startsWith('image/') && !isHeicFile(file)) {
         failed.push(file.name)
-        continue
+      } else {
+        try {
+          const { file: src, bitmap } = await toDecodable(file)
+          added.push({
+            id: nextId++,
+            file: src,
+            name: file.name,
+            size: file.size,
+            w: bitmap.width,
+            h: bitmap.height,
+            thumbUrl: URL.createObjectURL(src),
+          })
+          bitmap.close()
+        } catch {
+          failed.push(file.name)
+        }
       }
-      try {
-        const bm = await decode(file)
-        added.push({ id: nextId++, file, w: bm.width, h: bm.height, thumbUrl: URL.createObjectURL(file) })
-        bm.close()
-      } catch {
-        failed.push(file.name)
-      }
+      setLoading({ done: i + 1, total: files.length, heic })
     }
+    setLoading(null)
     if (failed.length)
       setError(
-        `열지 못한 파일 ${failed.length}개: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ' 외' : ''} (HEIC는 JPG로 바꿔서 넣어 주세요)`,
+        `열지 못한 파일 ${failed.length}개: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ' 외' : ''}`,
       )
     if (!added.length) return
     // 처음 넣는 거면 자유 크기 입력칸을 첫 사진 크기로 채운다
@@ -317,10 +357,11 @@ function ImageResize() {
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const files = Array.from(e.clipboardData?.items ?? [])
-        .filter((i) => i.type.startsWith('image/'))
+        .filter((i) => i.kind === 'file')
         .map((i) => i.getAsFile())
         .filter((f): f is File => !!f)
-      if (files.length) addFiles(files)
+      const images = files.filter((f) => f.type.startsWith('image/') || isHeicFile(f))
+      if (images.length) addFiles(images)
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
@@ -350,7 +391,7 @@ function ImageResize() {
           url: URL.createObjectURL(blob),
           w: selPlan.outW,
           h: selPlan.outH,
-          name: outName(selected.file, selPlan, type),
+          name: outName(selected.name, selPlan, type),
         })
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : '미리보기를 만들지 못했어요.')
@@ -380,7 +421,7 @@ function ImageResize() {
         try {
           const blob = await renderBlob(bm, plan, s, type)
           // 같은 이름이 겹치면 _2, _3 … 을 붙인다
-          let name = outName(it.file, plan, type)
+          let name = outName(it.name, plan, type)
           const n = (used.get(name) ?? 0) + 1
           used.set(name, n)
           if (n > 1) name = name.replace(/(\.[^.]+)$/, `_${n}$1`)
@@ -434,7 +475,7 @@ function ImageResize() {
   const anyLossy = items.some((it) => outType(s.format, it.file) !== 'image/png')
   const aspectCustom = !ASPECT_PRESETS.some(([a, b]) => a === s.aspect[0] && b === s.aspect[1])
   const okCount = items.length - badCount
-  const totalIn = items.reduce((sum, it) => sum + it.file.size, 0)
+  const totalIn = items.reduce((sum, it) => sum + it.size, 0)
 
   return (
     <div className="stack">
@@ -457,7 +498,7 @@ function ImageResize() {
         <input
           ref={inputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.heic,.heif"
           multiple
           hidden
           onChange={(e) => {
@@ -468,9 +509,19 @@ function ImageResize() {
         <p className="muted center-text">
           {items.length
             ? '눌러서 사진 더 넣기 (끌어다 놓기·붙여넣기도 돼요)'
-            : '사진을 끌어다 놓거나, 눌러서 고르거나(여러 장 가능), 복사한 이미지를 붙여넣으세요(⌘V)'}
+            : '사진을 끌어다 놓거나, 눌러서 고르거나(여러 장 가능), 복사한 이미지를 붙여넣으세요(⌘V) · 아이폰 HEIC도 돼요'}
         </p>
       </div>
+      {loading && (
+        <div className="stack">
+          <div className="bar">
+            <div style={{ width: `${(loading.done / loading.total) * 100}%` }} />
+          </div>
+          <p className="muted">
+            {loading.heic ? 'HEIC 사진 여는 중' : '사진 여는 중'}… {loading.done}/{loading.total}
+          </p>
+        </div>
+      )}
       {error && <p className="error">{error}</p>}
 
       {items.length > 0 && (
@@ -492,10 +543,10 @@ function ImageResize() {
                   key={it.id}
                   className={`file${selected?.id === it.id ? ' on' : ''}${bad ? ' bad' : ''}`}
                   onClick={() => setSelectedId(it.id)}
-                  title={bad ? p : it.file.name}
+                  title={bad ? p : it.name}
                 >
                   <img src={it.thumbUrl} alt="" />
-                  <span className="fname">{it.file.name}</span>
+                  <span className="fname">{it.name}</span>
                   <span className="fsize">
                     {it.w}×{it.h} → {bad ? '불가' : p ? `${p.outW}×${p.outH}` : ''}
                   </span>
@@ -688,7 +739,7 @@ function ImageResize() {
           <div className="row">
             <span className="label">저장 형식</span>
             <select value={s.format} onChange={(e) => set('format', e.target.value as Format)}>
-              <option value="same">원본과 같게</option>
+              <option value="same">원본과 같게 (HEIC는 JPG)</option>
               <option value="image/jpeg">JPG</option>
               <option value="image/png">PNG</option>
               <option value="image/webp">WebP</option>
@@ -740,7 +791,7 @@ function ImageResize() {
                 {preview.w} × {preview.h}
               </strong>
               <p className="muted">
-                {fmtBytes(preview.blob.size)} (원본 대비 {Math.round((preview.blob.size / selected.file.size) * 100)}%) ·{' '}
+                {fmtBytes(preview.blob.size)} (원본 대비 {Math.round((preview.blob.size / selected.size) * 100)}%) ·{' '}
                 {preview.name}
               </p>
             </div>

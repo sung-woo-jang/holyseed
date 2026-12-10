@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Tool } from '../registry'
+import { makeZip } from './zip'
 
 /**
  * 사진 크기 조절 — 전부 브라우저 안에서 처리(서버로 올리지 않음).
- * 배율(%) · 화면비(1:1, 16:9 …) · 자유 크기(가로×세로) 세 방식.
+ * 배율(%) · 화면비(1:1, 16:9 …) · 자유 크기(가로×세로) 세 방식, 여러 장은 같은 설정으로 한꺼번에 처리해 ZIP으로 저장.
+ * 메모리를 아끼려고 미리보기는 선택한 한 장만 디코딩하고, 저장할 때 한 장씩 디코딩→변환→해제한다.
  */
 
 type Mode = 'scale' | 'aspect' | 'free'
@@ -12,11 +14,29 @@ type Fit = 'stretch' | 'cover' | 'contain'
 type Anchor = 'start' | 'center' | 'end'
 type Format = 'same' | 'image/jpeg' | 'image/png' | 'image/webp'
 
-interface Source {
+interface Item {
+  id: number
   file: File
-  bitmap: ImageBitmap
+  /** EXIF 방향을 반영한 크기 */
   w: number
   h: number
+  thumbUrl: string
+}
+
+interface Settings {
+  mode: Mode
+  scale: number
+  aspect: [number, number]
+  aspectW: number | ''
+  freeW: number | ''
+  freeH: number | ''
+  lock: boolean
+  fit: Fit
+  anchor: Anchor
+  bg: string
+  transparent: boolean
+  format: Format
+  quality: number
 }
 
 interface Plan {
@@ -32,7 +52,8 @@ interface Plan {
   dh: number
 }
 
-interface Result {
+interface Preview {
+  itemId: number
   blob: Blob
   url: string
   w: number
@@ -77,7 +98,11 @@ const outType = (format: Format, file: File): string => {
 
 const anchorOffset = (free: number, a: Anchor) => (a === 'start' ? 0 : a === 'end' ? free : free / 2)
 
-/** 원본 w×h 를 목표 비율 r(가로/세로)·맞춤 방식에 맞춰 어디를 잘라 어디에 그릴지 계산 */
+const showFitOf = (s: Settings) => s.mode === 'aspect' || (s.mode === 'free' && !s.lock)
+/** 여백 넣기(빈 곳을 색으로 채움) 상태인지 */
+const letterboxOf = (s: Settings) => showFitOf(s) && s.fit === 'contain'
+
+/** 원본 w×h 를 outW×outH 에 맞춰 어디를 잘라 어디에 그릴지 계산 */
 function fitPlan(w: number, h: number, outW: number, outH: number, fit: Fit, anchor: Anchor): Plan {
   const full = { sx: 0, sy: 0, sw: w, sh: h }
   if (fit === 'stretch') return { outW, outH, ...full, dx: 0, dy: 0, dw: outW, dh: outH }
@@ -115,6 +140,41 @@ function fitPlan(w: number, h: number, outW: number, outH: number, fit: Fit, anc
   }
 }
 
+/** 사진 한 장의 결과 크기·그리는 법. 문제가 있으면 안내 문구를 돌려준다 */
+function computePlan(w: number, h: number, s: Settings): Plan | string {
+  let plan: Plan
+  if (s.mode === 'scale') {
+    if (!(s.scale > 0)) return '배율을 입력해 주세요.'
+    const outW = Math.max(1, Math.round((w * s.scale) / 100))
+    const outH = Math.max(1, Math.round((h * s.scale) / 100))
+    plan = fitPlan(w, h, outW, outH, 'stretch', 'center')
+  } else if (s.mode === 'aspect') {
+    const [a, b] = s.aspect
+    if (!(a > 0 && b > 0)) return '비율을 입력해 주세요.'
+    const r = a / b
+    const fit = s.fit === 'stretch' ? 'cover' : s.fit
+    // 가로를 비우면 원본 화질을 최대한 살리는 크기(잘라내기면 원본 안쪽, 여백이면 원본을 감싸는 크기)
+    const baseW = fit === 'contain' ? (w / h > r ? w : h * r) : w / h > r ? h * r : w
+    const outW = Math.max(1, Math.round(s.aspectW || baseW))
+    const outH = Math.max(1, Math.round(outW / r))
+    plan = fitPlan(w, h, outW, outH, fit, s.anchor)
+  } else {
+    if (!(s.freeW && s.freeW > 0 && s.freeH && s.freeH > 0)) return '가로·세로를 입력해 주세요.'
+    if (s.lock) {
+      // 비율 고정: 원본 비율 그대로 가로×세로 상자 안에 맞춘다(사진마다 비율이 달라도 넘치지 않게)
+      const k = Math.min(s.freeW / w, s.freeH / h)
+      const outW = Math.max(1, Math.round(w * k))
+      const outH = Math.max(1, Math.round(h * k))
+      plan = fitPlan(w, h, outW, outH, 'stretch', 'center')
+    } else {
+      plan = fitPlan(w, h, Math.round(s.freeW), Math.round(s.freeH), s.fit, s.anchor)
+    }
+  }
+  if (plan.outW > MAX_SIDE || plan.outH > MAX_SIDE || plan.outW * plan.outH > MAX_AREA)
+    return `너무 커요(${plan.outW}×${plan.outH}). 한 변 ${MAX_SIDE.toLocaleString()}px, 전체 약 ${Math.round(MAX_AREA / 1e6)}백만 화소 이하로 해 주세요.`
+  return plan
+}
+
 /** 크게 줄일 때 계단 현상이 덜하도록 절반씩 나눠 줄인 뒤 마지막에 맞춘다 */
 function drawHQ(ctx: CanvasRenderingContext2D, src: CanvasImageSource, p: Plan) {
   let cur: CanvasImageSource = src
@@ -138,170 +198,247 @@ function drawHQ(ctx: CanvasRenderingContext2D, src: CanvasImageSource, p: Plan) 
   ctx.drawImage(cur, sx, sy, sw, sh, p.dx, p.dy, p.dw, p.dh)
 }
 
+function renderBlob(bitmap: ImageBitmap, plan: Plan, s: Settings, type: string): Promise<Blob> {
+  const c = document.createElement('canvas')
+  c.width = plan.outW
+  c.height = plan.outH
+  const ctx = c.getContext('2d')!
+  const letterbox = letterboxOf(s)
+  // JPG는 투명을 못 담아 늘 칠하고(여백이면 여백 색, 아니면 흰색), 그 외엔 여백 넣기 + 투명 아닐 때만 칠한다
+  if (type === 'image/jpeg' || (letterbox && !s.transparent)) {
+    ctx.fillStyle = letterbox ? s.bg : '#ffffff'
+    ctx.fillRect(0, 0, plan.outW, plan.outH)
+  }
+  drawHQ(ctx, bitmap, plan)
+  return new Promise((resolve, reject) =>
+    c.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('이미지를 만들지 못했어요. 크기를 줄여 보세요.'))),
+      type,
+      type === 'image/png' ? undefined : s.quality / 100,
+    ),
+  )
+}
+
+const decode = (file: File) => createImageBitmap(file, { imageOrientation: 'from-image' })
+
+const outName = (file: File, plan: Plan, type: string) =>
+  `${file.name.replace(/\.[^.]+$/, '') || 'image'}_${plan.outW}x${plan.outH}.${extOf(type)}`
+
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+let nextId = 1
+
 function ImageResize() {
-  const [src, setSrc] = useState<Source | null>(null)
-  const [mode, setMode] = useState<Mode>('scale')
-  const [scale, setScale] = useState(50)
-  const [aspect, setAspect] = useState<[number, number]>([1, 1])
-  const [aspectW, setAspectW] = useState<number | ''>('')
-  const [freeW, setFreeW] = useState<number | ''>('')
-  const [freeH, setFreeH] = useState<number | ''>('')
-  const [lock, setLock] = useState(true)
-  const [fit, setFit] = useState<Fit>('cover')
-  const [anchor, setAnchor] = useState<Anchor>('center')
-  const [bg, setBg] = useState('#ffffff')
-  const [transparent, setTransparent] = useState(false)
-  const [format, setFormat] = useState<Format>('same')
-  const [quality, setQuality] = useState(90)
-  const [result, setResult] = useState<Result | null>(null)
+  const [items, setItems] = useState<Item[]>([])
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [s, setS] = useState<Settings>({
+    mode: 'scale',
+    scale: 50,
+    aspect: [1, 1],
+    aspectW: '',
+    freeW: '',
+    freeH: '',
+    lock: true,
+    fit: 'cover',
+    anchor: 'center',
+    bg: '#ffffff',
+    transparent: false,
+    format: 'same',
+    quality: 90,
+  })
+  const [preview, setPreview] = useState<Preview | null>(null)
   const [error, setError] = useState('')
   const [drag, setDrag] = useState(false)
+  const [saving, setSaving] = useState<{ done: number; total: number } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const srcUrl = useMemo(() => (src ? URL.createObjectURL(src.file) : ''), [src])
+  const itemsRef = useRef<Item[]>([])
+  itemsRef.current = items
 
-  useEffect(() => () => void (srcUrl && URL.revokeObjectURL(srcUrl)), [srcUrl])
-  useEffect(() => () => void (result && URL.revokeObjectURL(result.url)), [result])
+  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((p) => ({ ...p, [k]: v }))
 
-  const load = useCallback(async (file: File | undefined) => {
-    if (!file) return
+  const selected = items.find((i) => i.id === selectedId) ?? items[0] ?? null
+
+  useEffect(() => () => itemsRef.current.forEach((i) => URL.revokeObjectURL(i.thumbUrl)), [])
+  useEffect(() => () => void (preview && URL.revokeObjectURL(preview.url)), [preview])
+
+  const addFiles = useCallback(async (files: File[]) => {
+    if (!files.length) return
     setError('')
-    if (!file.type.startsWith('image/')) {
-      setError('이미지 파일만 넣을 수 있어요.')
-      return
+    const added: Item[] = []
+    const failed: string[] = []
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) {
+        failed.push(file.name)
+        continue
+      }
+      try {
+        const bm = await decode(file)
+        added.push({ id: nextId++, file, w: bm.width, h: bm.height, thumbUrl: URL.createObjectURL(file) })
+        bm.close()
+      } catch {
+        failed.push(file.name)
+      }
     }
-    try {
-      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-      setSrc((prev) => {
-        prev?.bitmap.close()
-        return { file, bitmap, w: bitmap.width, h: bitmap.height }
-      })
-      setFreeW(bitmap.width)
-      setFreeH(bitmap.height)
-      setAspectW('')
-    } catch {
-      setError('이 형식은 브라우저가 열지 못해요. (HEIC는 JPG로 바꿔서 넣어 주세요)')
-    }
+    if (failed.length)
+      setError(
+        `열지 못한 파일 ${failed.length}개: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ' 외' : ''} (HEIC는 JPG로 바꿔서 넣어 주세요)`,
+      )
+    if (!added.length) return
+    // 처음 넣는 거면 자유 크기 입력칸을 첫 사진 크기로 채운다
+    if (!itemsRef.current.length) setS((p) => ({ ...p, freeW: added[0].w, freeH: added[0].h, aspectW: '' }))
+    setItems((prev) => [...prev, ...added])
+    setSelectedId((cur) => cur ?? added[0].id)
   }, [])
+
+  function remove(id: number) {
+    setItems((prev) => {
+      const it = prev.find((i) => i.id === id)
+      if (it) URL.revokeObjectURL(it.thumbUrl)
+      return prev.filter((i) => i.id !== id)
+    })
+    if (selectedId === id) setSelectedId(null)
+  }
+
+  function clearAll() {
+    items.forEach((i) => URL.revokeObjectURL(i.thumbUrl))
+    setItems([])
+    setSelectedId(null)
+    setError('')
+  }
 
   // 붙여넣기(Ctrl/⌘+V)로도 넣기
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'))
-      if (item) load(item.getAsFile() ?? undefined)
+      const files = Array.from(e.clipboardData?.items ?? [])
+        .filter((i) => i.type.startsWith('image/'))
+        .map((i) => i.getAsFile())
+        .filter((f): f is File => !!f)
+      if (files.length) addFiles(files)
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [load])
+  }, [addFiles])
 
-  const type = src ? outType(format, src.file) : 'image/png'
-  const alphaOk = type !== 'image/jpeg'
-  const showFit = mode === 'aspect' || (mode === 'free' && !lock)
-  /** 여백 넣기(빈 곳을 색으로 채움) 상태인지 */
-  const letterbox = showFit && fit === 'contain'
+  const plans = useMemo(() => new Map(items.map((it) => [it.id, computePlan(it.w, it.h, s)])), [items, s])
+  const selPlan = selected ? plans.get(selected.id) : undefined
+  const badCount = [...plans.values()].filter((p) => typeof p === 'string').length
 
-  const plan = useMemo<Plan | string | null>(() => {
-    if (!src) return null
-    const { w, h } = src
-    if (mode === 'scale') {
-      if (!(scale > 0)) return '배율을 입력해 주세요.'
-      const outW = Math.max(1, Math.round((w * scale) / 100))
-      const outH = Math.max(1, Math.round((h * scale) / 100))
-      return fitPlan(w, h, outW, outH, 'stretch', 'center')
-    }
-    if (mode === 'aspect') {
-      const [a, b] = aspect
-      if (!(a > 0 && b > 0)) return '비율을 입력해 주세요.'
-      const r = a / b
-      // 가로를 비우면 원본 화질을 최대한 살리는 크기(잘라내기면 원본 안쪽, 여백이면 원본을 감싸는 크기)
-      let baseW: number
-      if (fit === 'contain') baseW = w / h > r ? w : h * r
-      else baseW = w / h > r ? h * r : w
-      const outW = Math.max(1, Math.round(aspectW || baseW))
-      const outH = Math.max(1, Math.round(outW / r))
-      return fitPlan(w, h, outW, outH, fit, anchor)
-    }
-    if (!(freeW && freeW > 0 && freeH && freeH > 0)) return '가로·세로를 입력해 주세요.'
-    return fitPlan(w, h, Math.round(freeW), Math.round(freeH), lock ? 'stretch' : fit, anchor)
-  }, [src, mode, scale, aspect, aspectW, freeW, freeH, lock, fit, anchor])
-
-  const planErr =
-    typeof plan === 'string'
-      ? plan
-      : plan && (plan.outW > MAX_SIDE || plan.outH > MAX_SIDE || plan.outW * plan.outH > MAX_AREA)
-        ? `너무 커요. 한 변 ${MAX_SIDE.toLocaleString()}px, 전체 약 ${Math.round(MAX_AREA / 1e6)}백만 화소 이하로 해 주세요.`
-        : ''
-
-  // 설정이 바뀌면 잠깐 기다렸다가 다시 만든다(미리보기·용량 표시)
+  // 설정이 바뀌면 잠깐 기다렸다가 선택한 사진만 다시 만든다(미리보기·용량 표시)
   useEffect(() => {
-    if (!src || !plan || typeof plan === 'string' || planErr) {
-      setResult(null)
+    if (!selected || !selPlan || typeof selPlan === 'string') {
+      setPreview(null)
       return
     }
     let cancelled = false
-    const t = window.setTimeout(() => {
-      const c = document.createElement('canvas')
-      c.width = plan.outW
-      c.height = plan.outH
-      const ctx = c.getContext('2d')!
-      // JPG는 투명을 못 담아 늘 칠하고(여백이면 여백 색, 아니면 흰색), 그 외엔 여백 넣기 + 투명 아닐 때만 칠한다
-      if (!alphaOk || (letterbox && !transparent)) {
-        ctx.fillStyle = letterbox ? bg : '#ffffff'
-        ctx.fillRect(0, 0, plan.outW, plan.outH)
+    const t = window.setTimeout(async () => {
+      let bm: ImageBitmap | null = null
+      try {
+        bm = await decode(selected.file)
+        const type = outType(s.format, selected.file)
+        const blob = await renderBlob(bm, selPlan, s, type)
+        if (cancelled) return
+        setPreview({
+          itemId: selected.id,
+          blob,
+          url: URL.createObjectURL(blob),
+          w: selPlan.outW,
+          h: selPlan.outH,
+          name: outName(selected.file, selPlan, type),
+        })
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : '미리보기를 만들지 못했어요.')
+      } finally {
+        bm?.close()
       }
-      drawHQ(ctx, src.bitmap, plan)
-      c.toBlob(
-        (blob) => {
-          if (cancelled) return
-          if (!blob) {
-            setError('이미지를 만들지 못했어요. 크기를 줄여 보세요.')
-            return
-          }
-          const base = src.file.name.replace(/\.[^.]+$/, '') || 'image'
-          setResult({
-            blob,
-            url: URL.createObjectURL(blob),
-            w: plan.outW,
-            h: plan.outH,
-            name: `${base}_${plan.outW}x${plan.outH}.${extOf(type)}`,
-          })
-        },
-        type,
-        type === 'image/png' ? undefined : quality / 100,
-      )
     }, 250)
     return () => {
       cancelled = true
       window.clearTimeout(t)
     }
-  }, [src, plan, planErr, type, quality, bg, transparent, alphaOk, letterbox])
+  }, [selected, selPlan, s])
 
-  function download() {
-    if (!result) return
-    const a = document.createElement('a')
-    a.href = result.url
-    a.download = result.name
-    a.click()
+  /** 전부(문제 있는 사진 제외) 변환해서 1장이면 그대로, 여러 장이면 ZIP으로 저장 */
+  async function saveAll() {
+    const targets = items.filter((it) => typeof plans.get(it.id) !== 'string')
+    if (!targets.length) return
+    setError('')
+    setSaving({ done: 0, total: targets.length })
+    const out: { name: string; blob: Blob }[] = []
+    const used = new Map<string, number>()
+    try {
+      for (const it of targets) {
+        const plan = plans.get(it.id) as Plan
+        const type = outType(s.format, it.file)
+        const bm = await decode(it.file)
+        try {
+          const blob = await renderBlob(bm, plan, s, type)
+          // 같은 이름이 겹치면 _2, _3 … 을 붙인다
+          let name = outName(it.file, plan, type)
+          const n = (used.get(name) ?? 0) + 1
+          used.set(name, n)
+          if (n > 1) name = name.replace(/(\.[^.]+)$/, `_${n}$1`)
+          out.push({ name, blob })
+        } finally {
+          bm.close()
+        }
+        setSaving({ done: out.length, total: targets.length })
+      }
+      if (out.length === 1) saveBlob(out[0].blob, out[0].name)
+      else {
+        const d = new Date()
+        const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
+        saveBlob(await makeZip(out), `resized_${out.length}장_${stamp}.zip`)
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '저장하지 못했어요.')
+    } finally {
+      setSaving(null)
+    }
   }
 
+  // 비율 고정일 때 한쪽을 바꾸면 선택한 사진 비율로 다른 쪽을 맞춘다
   function setFreeWidth(v: number | '') {
-    setFreeW(v)
-    if (lock && src && v) setFreeH(Math.max(1, Math.round((v * src.h) / src.w)))
+    setS((p) => ({
+      ...p,
+      freeW: v,
+      ...(p.lock && selected && v ? { freeH: Math.max(1, Math.round((v * selected.h) / selected.w)) } : {}),
+    }))
   }
   function setFreeHeight(v: number | '') {
-    setFreeH(v)
-    if (lock && src && v) setFreeW(Math.max(1, Math.round((v * src.w) / src.h)))
+    setS((p) => ({
+      ...p,
+      freeH: v,
+      ...(p.lock && selected && v ? { freeW: Math.max(1, Math.round((v * selected.w) / selected.h)) } : {}),
+    }))
   }
   function toggleLock(on: boolean) {
-    setLock(on)
-    if (on && src && freeW) setFreeH(Math.max(1, Math.round((freeW * src.h) / src.w)))
+    setS((p) => ({
+      ...p,
+      lock: on,
+      ...(on && selected && p.freeW ? { freeH: Math.max(1, Math.round((p.freeW * selected.h) / selected.w)) } : {}),
+    }))
   }
 
-  const num = (s: string): number | '' => (s === '' ? '' : Math.max(0, Number(s)))
-  const aspectCustom = !ASPECT_PRESETS.some(([a, b]) => a === aspect[0] && b === aspect[1])
+  const num = (v: string): number | '' => (v === '' ? '' : Math.max(0, Number(v)))
+  const showFit = showFitOf(s)
+  const letterbox = letterboxOf(s)
+  const multi = items.length > 1
+  const anyAlpha = items.some((it) => outType(s.format, it.file) !== 'image/jpeg')
+  const anyLossy = items.some((it) => outType(s.format, it.file) !== 'image/png')
+  const aspectCustom = !ASPECT_PRESETS.some(([a, b]) => a === s.aspect[0] && b === s.aspect[1])
+  const okCount = items.length - badCount
+  const totalIn = items.reduce((sum, it) => sum + it.file.size, 0)
 
   return (
     <div className="stack">
-      <p className="notice">사진은 이 브라우저 안에서만 처리돼요. 서버로 올라가지 않아요.</p>
+      <p className="notice">사진은 이 브라우저 안에서만 처리돼요. 서버로 올라가지 않아요. 여러 장은 같은 설정으로 한꺼번에 바뀌어요.</p>
 
       <div
         className={`card drop${drag ? ' on' : ''}`}
@@ -314,39 +451,73 @@ function ImageResize() {
         onDrop={(e) => {
           e.preventDefault()
           setDrag(false)
-          load(e.dataTransfer.files[0])
+          addFiles(Array.from(e.dataTransfer.files))
         }}
       >
         <input
           ref={inputRef}
           type="file"
           accept="image/*"
+          multiple
           hidden
           onChange={(e) => {
-            load(e.target.files?.[0])
+            addFiles(Array.from(e.target.files ?? []))
             e.target.value = ''
           }}
         />
-        {src ? (
-          <div className="row">
-            <img className="thumb" src={srcUrl} alt="" />
-            <div>
-              <strong>{src.file.name}</strong>
-              <p className="muted">
-                {src.w} × {src.h} · {fmtBytes(src.file.size)}
-              </p>
-              <p className="muted">눌러서 다른 사진으로 바꾸기</p>
-            </div>
-          </div>
-        ) : (
-          <p className="muted center-text">
-            사진을 끌어다 놓거나, 눌러서 고르거나, 복사한 이미지를 붙여넣으세요(⌘V)
-          </p>
-        )}
+        <p className="muted center-text">
+          {items.length
+            ? '눌러서 사진 더 넣기 (끌어다 놓기·붙여넣기도 돼요)'
+            : '사진을 끌어다 놓거나, 눌러서 고르거나(여러 장 가능), 복사한 이미지를 붙여넣으세요(⌘V)'}
+        </p>
       </div>
       {error && <p className="error">{error}</p>}
 
-      {src && (
+      {items.length > 0 && (
+        <div className="card stack">
+          <div className="row between">
+            <strong>
+              사진 {items.length}장 <span className="muted-inline">· 원본 합계 {fmtBytes(totalIn)}</span>
+            </strong>
+            <button className="link" onClick={clearAll} disabled={!!saving}>
+              모두 지우기
+            </button>
+          </div>
+          <div className="files">
+            {items.map((it) => {
+              const p = plans.get(it.id)
+              const bad = typeof p === 'string'
+              return (
+                <div
+                  key={it.id}
+                  className={`file${selected?.id === it.id ? ' on' : ''}${bad ? ' bad' : ''}`}
+                  onClick={() => setSelectedId(it.id)}
+                  title={bad ? p : it.file.name}
+                >
+                  <img src={it.thumbUrl} alt="" />
+                  <span className="fname">{it.file.name}</span>
+                  <span className="fsize">
+                    {it.w}×{it.h} → {bad ? '불가' : p ? `${p.outW}×${p.outH}` : ''}
+                  </span>
+                  <button
+                    className="x"
+                    aria-label="빼기"
+                    disabled={!!saving}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      remove(it.id)
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {items.length > 0 && (
         <div className="card stack">
           <div className="seg">
             {(
@@ -358,47 +529,41 @@ function ImageResize() {
             ).map(([m, label]) => (
               <button
                 key={m}
-                className={mode === m ? 'on' : ''}
-                onClick={() => {
-                  setMode(m)
+                className={s.mode === m ? 'on' : ''}
+                onClick={() =>
                   // 늘이기는 자유 크기에만 있다
-                  if (m === 'aspect' && fit === 'stretch') setFit('cover')
-                }}
+                  setS((p) => ({ ...p, mode: m, ...(m === 'aspect' && p.fit === 'stretch' ? { fit: 'cover' } : {}) }))
+                }
               >
                 {label}
               </button>
             ))}
           </div>
 
-          {mode === 'scale' && (
+          {s.mode === 'scale' && (
             <div className="stack">
               <div className="row">
                 {SCALE_PRESETS.map((p) => (
-                  <button key={p} className={`chip${scale === p ? ' on' : ''}`} onClick={() => setScale(p)}>
+                  <button key={p} className={`chip${s.scale === p ? ' on' : ''}`} onClick={() => set('scale', p)}>
                     {p}%
                   </button>
                 ))}
               </div>
               <label className="field">
                 <span>직접 입력 (%)</span>
-                <input
-                  type="number"
-                  min={1}
-                  value={scale}
-                  onChange={(e) => setScale(Number(e.target.value))}
-                />
+                <input type="number" min={1} value={s.scale} onChange={(e) => set('scale', Number(e.target.value))} />
               </label>
             </div>
           )}
 
-          {mode === 'aspect' && (
+          {s.mode === 'aspect' && (
             <div className="stack">
               <div className="row">
                 {ASPECT_PRESETS.map(([a, b]) => (
                   <button
                     key={`${a}:${b}`}
-                    className={`chip${aspect[0] === a && aspect[1] === b ? ' on' : ''}`}
-                    onClick={() => setAspect([a, b])}
+                    className={`chip${s.aspect[0] === a && s.aspect[1] === b ? ' on' : ''}`}
+                    onClick={() => set('aspect', [a, b])}
                   >
                     {a}:{b}
                   </button>
@@ -410,8 +575,8 @@ function ImageResize() {
                   <input
                     type="number"
                     min={1}
-                    value={aspect[0]}
-                    onChange={(e) => setAspect([Number(e.target.value), aspect[1]])}
+                    value={s.aspect[0]}
+                    onChange={(e) => set('aspect', [Number(e.target.value), s.aspect[1]])}
                   />
                 </label>
                 <span className="colon">:</span>
@@ -420,37 +585,33 @@ function ImageResize() {
                   <input
                     type="number"
                     min={1}
-                    value={aspect[1]}
-                    onChange={(e) => setAspect([aspect[0], Number(e.target.value)])}
+                    value={s.aspect[1]}
+                    onChange={(e) => set('aspect', [s.aspect[0], Number(e.target.value)])}
                   />
                 </label>
                 {aspectCustom && <span className="muted">직접 입력한 비율</span>}
               </div>
               <label className="field">
-                <span>가로 크기 (px) — 비우면 원본 화질 그대로</span>
+                <span>가로 크기 (px) — 비우면 사진마다 원본 화질 그대로</span>
                 <input
                   type="number"
                   min={1}
                   placeholder="자동"
-                  value={aspectW}
-                  onChange={(e) => setAspectW(num(e.target.value))}
+                  value={s.aspectW}
+                  onChange={(e) => set('aspectW', num(e.target.value))}
                 />
               </label>
             </div>
           )}
 
-          {mode === 'free' && (
+          {s.mode === 'free' && (
             <div className="stack">
               <div className="row">
                 {SIZE_PRESETS.map(([w, h]) => (
                   <button
                     key={`${w}x${h}`}
-                    className={`chip${!lock && freeW === w && freeH === h ? ' on' : ''}`}
-                    onClick={() => {
-                      setLock(false)
-                      setFreeW(w)
-                      setFreeH(h)
-                    }}
+                    className={`chip${!s.lock && s.freeW === w && s.freeH === h ? ' on' : ''}`}
+                    onClick={() => setS((p) => ({ ...p, lock: false, freeW: w, freeH: h }))}
                   >
                     {w}×{h}
                   </button>
@@ -459,16 +620,17 @@ function ImageResize() {
               <div className="row">
                 <label className="field narrow">
                   <span>가로 (px)</span>
-                  <input type="number" min={1} value={freeW} onChange={(e) => setFreeWidth(num(e.target.value))} />
+                  <input type="number" min={1} value={s.freeW} onChange={(e) => setFreeWidth(num(e.target.value))} />
                 </label>
                 <span className="colon">×</span>
                 <label className="field narrow">
                   <span>세로 (px)</span>
-                  <input type="number" min={1} value={freeH} onChange={(e) => setFreeHeight(num(e.target.value))} />
+                  <input type="number" min={1} value={s.freeH} onChange={(e) => setFreeHeight(num(e.target.value))} />
                 </label>
               </div>
               <label className="radio">
-                <input type="checkbox" checked={lock} onChange={(e) => toggleLock(e.target.checked)} /> 원본 비율 고정
+                <input type="checkbox" checked={s.lock} onChange={(e) => toggleLock(e.target.checked)} /> 원본 비율 고정
+                {multi && <span className="muted-inline"> (사진마다 이 크기 안에 맞춤)</span>}
               </label>
             </div>
           )}
@@ -481,18 +643,18 @@ function ImageResize() {
                   [
                     ['cover', '잘라서 채우기'],
                     ['contain', '여백 넣기'],
-                    ...(mode === 'free' ? [['stretch', '늘이기']] : []),
+                    ...(s.mode === 'free' ? [['stretch', '늘이기']] : []),
                   ] as [Fit, string][]
                 ).map(([f, label]) => (
                   <label key={f} className="radio">
-                    <input type="radio" checked={fit === f} onChange={() => setFit(f)} /> {label}
+                    <input type="radio" checked={s.fit === f} onChange={() => set('fit', f)} /> {label}
                   </label>
                 ))}
               </div>
-              {fit !== 'stretch' && (
+              {s.fit !== 'stretch' && (
                 <div className="row">
-                  <span className="label">{fit === 'cover' ? '남길 위치' : '사진 위치'}</span>
-                  <select value={anchor} onChange={(e) => setAnchor(e.target.value as Anchor)}>
+                  <span className="label">{s.fit === 'cover' ? '남길 위치' : '사진 위치'}</span>
+                  <select value={s.anchor} onChange={(e) => set('anchor', e.target.value as Anchor)}>
                     <option value="start">위 · 왼쪽</option>
                     <option value="center">가운데</option>
                     <option value="end">아래 · 오른쪽</option>
@@ -505,14 +667,17 @@ function ImageResize() {
                   <input
                     type="color"
                     className="swatch"
-                    value={bg}
-                    disabled={transparent && alphaOk}
-                    onChange={(e) => setBg(e.target.value)}
+                    value={s.bg}
+                    onChange={(e) => set('bg', e.target.value)}
                   />
-                  {alphaOk && (
+                  {anyAlpha && (
                     <label className="radio">
-                      <input type="checkbox" checked={transparent} onChange={(e) => setTransparent(e.target.checked)} />{' '}
-                      투명
+                      <input
+                        type="checkbox"
+                        checked={s.transparent}
+                        onChange={(e) => set('transparent', e.target.checked)}
+                      />{' '}
+                      투명 (JPG는 여백 색)
                     </label>
                   )}
                 </div>
@@ -522,46 +687,71 @@ function ImageResize() {
 
           <div className="row">
             <span className="label">저장 형식</span>
-            <select value={format} onChange={(e) => setFormat(e.target.value as Format)}>
-              <option value="same">원본과 같게 ({extOf(outType('same', src.file)).toUpperCase()})</option>
+            <select value={s.format} onChange={(e) => set('format', e.target.value as Format)}>
+              <option value="same">원본과 같게</option>
               <option value="image/jpeg">JPG</option>
               <option value="image/png">PNG</option>
               <option value="image/webp">WebP</option>
             </select>
-            {type !== 'image/png' && (
+            {anyLossy && (
               <label className="radio">
-                화질 {quality}
+                화질 {s.quality}
                 <input
                   type="range"
                   className="range"
                   min={40}
                   max={100}
-                  value={quality}
-                  onChange={(e) => setQuality(Number(e.target.value))}
+                  value={s.quality}
+                  onChange={(e) => set('quality', Number(e.target.value))}
                 />
               </label>
             )}
           </div>
-          {planErr && <p className="error">{planErr}</p>}
+
+          {badCount > 0 && (
+            <p className="error">
+              {multi ? `${badCount}장은 이 설정으로 만들 수 없어 저장에서 빠져요: ` : ''}
+              {[...plans.values()].find((p) => typeof p === 'string')}
+            </p>
+          )}
+
+          {saving ? (
+            <div className="stack">
+              <div className="bar">
+                <div style={{ width: `${(saving.done / saving.total) * 100}%` }} />
+              </div>
+              <p className="muted">
+                변환 중… {saving.done}/{saving.total}
+              </p>
+            </div>
+          ) : (
+            <button onClick={saveAll} disabled={!okCount}>
+              {multi ? `${okCount}장 모두 저장 (ZIP)` : '저장'}
+            </button>
+          )}
         </div>
       )}
 
-      {src && result && !planErr && (
+      {selected && preview && preview.itemId === selected.id && typeof selPlan !== 'string' && (
         <div className="card stack">
           <div className="row between">
             <div>
               <strong>
-                {result.w} × {result.h}
+                {preview.w} × {preview.h}
               </strong>
               <p className="muted">
-                {fmtBytes(result.blob.size)} (원본 대비 {Math.round((result.blob.size / src.file.size) * 100)}%) ·{' '}
-                {result.name}
+                {fmtBytes(preview.blob.size)} (원본 대비 {Math.round((preview.blob.size / selected.file.size) * 100)}%) ·{' '}
+                {preview.name}
               </p>
             </div>
-            <button onClick={download}>저장</button>
+            {multi && (
+              <button className="secondary" onClick={() => saveBlob(preview.blob, preview.name)}>
+                이 사진만 저장
+              </button>
+            )}
           </div>
           <div className="preview">
-            <img src={result.url} alt="결과 미리보기" />
+            <img src={preview.url} alt="결과 미리보기" />
           </div>
         </div>
       )}
@@ -572,7 +762,7 @@ function ImageResize() {
 const tool: Tool = {
   id: 'image-resize',
   title: '사진 크기 조절',
-  description: '배율·화면비·자유 크기로 사진 줄이기/늘리기 (브라우저 안에서 처리)',
+  description: '배율·화면비·자유 크기로 사진 줄이기/늘리기, 여러 장 한꺼번에 (브라우저 안에서 처리)',
   icon: '🖼️',
   component: ImageResize,
 }

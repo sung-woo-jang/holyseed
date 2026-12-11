@@ -14,7 +14,9 @@ export class McpTokenService {
   ) {}
 
   private toDto(row: McpToken) {
-    const baseUrl = this.configService.get('app.publicBaseUrl');
+    // 커넥터 주소는 실제로 /api/ad 를 라우팅하는 도메인이어야 한다.
+    // 공유 PUBLIC_BASE_URL(holyseed.p-e.kr)은 2026-12 DNS 레코드가 없어져 접속 불가 → 쓰지 않는다.
+    const baseUrl = this.configService.get<string>('AD_MCP_PUBLIC_URL') || 'https://ad.holyseed.p-e.kr';
     return {
       id: row.id,
       token: row.token,

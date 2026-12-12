@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { makeZip } from '@/lib/zip'
+import { ZipWriter } from '@/lib/zip'
 import type { Tool } from '../registry'
 
 /**
@@ -204,6 +204,13 @@ function PdfToImage() {
     })
   }
 
+  // dpi를 바꾸면 열려 있는 크게 보기도 새 해상도로 다시 그린다
+  const previewPage = preview?.page
+  useEffect(() => {
+    if (previewPage) void showPreview(previewPage)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scale])
+
   async function showPreview(n: number) {
     if (!doc) return
     try {
@@ -217,24 +224,24 @@ function PdfToImage() {
   async function save() {
     if (!doc || !chosen.length) return
     setError('')
-    const out: { name: string; blob: Blob }[] = []
+    // 여러 쪽은 그리자마자 ZIP에 넣는다(완성본을 다 모아 두지 않아 메모리가 덜 든다)
+    const zip = chosen.length > 1 ? new ZipWriter() : null
     try {
       for (const [i, n] of chosen.entries()) {
         setBusy({ label: '이미지로 바꾸는 중', done: i, total: chosen.length })
         const { blob } = await renderPage(doc, n, scale, format, quality)
-        out.push({ name: `${base}_p${String(n).padStart(pad, '0')}.${extOf(format)}`, blob })
+        const name = `${base}_p${String(n).padStart(pad, '0')}.${extOf(format)}`
+        if (zip) await zip.add(name, blob)
+        else saveBlob(blob, name)
       }
-      if (out.length === 1) saveBlob(out[0].blob, out[0].name)
-      else {
-        setBusy({ label: 'ZIP으로 묶는 중', done: chosen.length, total: chosen.length })
-        saveBlob(await makeZip(out), `${base}_${out.length}쪽_${dpi}dpi.zip`)
-      }
+      if (zip) saveBlob(zip.finish(), `${base}_${zip.count}쪽_${dpi}dpi.zip`)
     } catch (e) {
       setError(e instanceof Error ? e.message : '저장하지 못했어요.')
     } finally {
       setBusy(null)
     }
   }
+
 
   const loaded = !!doc && pages.length > 0
 
@@ -356,7 +363,8 @@ function PdfToImage() {
               value={rangeText}
               onChange={(e) => {
                 setRangeText(e.target.value)
-                const s = parseRange(e.target.value, pages.length)
+                // 비우면 전체로 되돌리고, 읽을 수 없는 입력이면 선택을 그대로 둔다
+                const s = e.target.value.trim() ? parseRange(e.target.value, pages.length) : new Set(pages.map((_, i) => i + 1))
                 if (s.size) setSelected(s)
               }}
             />

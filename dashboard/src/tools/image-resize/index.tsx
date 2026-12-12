@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Tool } from '../registry'
-import { makeZip } from '@/lib/zip'
+import { ZipWriter } from '@/lib/zip'
 
 /**
  * 사진 크기 조절 — 전부 브라우저 안에서 처리(서버로 올리지 않음).
@@ -411,31 +411,27 @@ function ImageResize() {
     if (!targets.length) return
     setError('')
     setSaving({ done: 0, total: targets.length })
-    const out: { name: string; blob: Blob }[] = []
-    const used = new Map<string, number>()
+    // 여러 장은 만들자마자 ZIP에 넣는다(완성본을 다 모아 두지 않아 메모리가 덜 든다)
+    const zip = targets.length > 1 ? new ZipWriter() : null
     try {
-      for (const it of targets) {
+      for (const [i, it] of targets.entries()) {
         const plan = plans.get(it.id) as Plan
         const type = outType(s.format, it.file)
         const bm = await decode(it.file)
         try {
           const blob = await renderBlob(bm, plan, s, type)
-          // 같은 이름이 겹치면 _2, _3 … 을 붙인다
-          let name = outName(it.name, plan, type)
-          const n = (used.get(name) ?? 0) + 1
-          used.set(name, n)
-          if (n > 1) name = name.replace(/(\.[^.]+)$/, `_${n}$1`)
-          out.push({ name, blob })
+          const name = outName(it.name, plan, type)
+          if (zip) await zip.add(name, blob)
+          else saveBlob(blob, name)
         } finally {
           bm.close()
         }
-        setSaving({ done: out.length, total: targets.length })
+        setSaving({ done: i + 1, total: targets.length })
       }
-      if (out.length === 1) saveBlob(out[0].blob, out[0].name)
-      else {
+      if (zip) {
         const d = new Date()
         const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
-        saveBlob(await makeZip(out), `resized_${out.length}장_${stamp}.zip`)
+        saveBlob(zip.finish(), `resized_${zip.count}장_${stamp}.zip`)
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : '저장하지 못했어요.')
@@ -443,6 +439,7 @@ function ImageResize() {
       setSaving(null)
     }
   }
+
 
   // 비율 고정일 때 한쪽을 바꾸면 선택한 사진 비율로 다른 쪽을 맞춘다
   function setFreeWidth(v: number | '') {

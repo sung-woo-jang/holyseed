@@ -60,7 +60,7 @@ module.exports = {
         LAOFUS_LEGS_CRON: '0 9 * * 1-5',
         VR_LIVE: 'true',
         VR_SCHEDULER: 'true',
-        VR_RUN_CRON: '*/5 * * * *', // 체결 회수 → 예약주문 계단 보충 → 안전장치
+        VR_RUN_CRON: '* * * * *', // 1분마다: 체결 회수 → 예약주문 계단 보충 → 안전장치
         VR_LADDER_STEPS: '3', // 매수·매도 각각 걸어 둘 예약 단계 수
         VR_EXTENDED_LIMIT_BUFFER_PCT: '0.3',
       },

@@ -45,7 +45,7 @@ holyseed/
 ### 라오어 (SOXL 무한매수법) — 2026-07-15부터 LIVE
 - pm2 `laofus-backend`(8001)가 토스증권 Open API로 실주문을 낸다. 평일 KST 09:00(`LAOFUS_LEGS_CRON`) 하루 한 번 스탠딩 LOC 주문을 접수한다.
 - VR(TQQQ 밸류 리밸런싱, `ad/modules/vr`)도 같은 토스 계좌·토큰을 쓰므로 같은 프로세스에서 돈다(별도 pm2 앱으로 나누면 토큰이 경합한다).
-- `.env`는 늘 `LAOFUS_LIVE=false`/`LAOFUS_SCHEDULER=false`(안전 기본값)이고, LIVE는 pm2 env로만 켠다. CI 배포는 `ecosystem.config.js`(`--env production`), 수동 재기동은 `ecosystem.local.config.js`를 쓴다. 둘 다 `DB_DATABASE=holyseed`로 고정돼 있다.
+- `.env`는 늘 `LAOFUS_LIVE=false`/`LAOFUS_SCHEDULER=false`(안전 기본값)이고, LIVE는 pm2 env로만 켠다. 원본 정의는 `ecosystem.config.js`의 laofus-backend 하나다. CI 배포는 이걸 `--env production`으로, 수동 재기동용 `ecosystem.local.config.js`는 이걸 그대로 가져와 같은 env(production, `DB_DATABASE=holyseed` 고정)로 띄운다. 로그는 `~/production/logs/laofus-{out,error}.log`.
 - 수동 재기동은 `cd holyseed-backend` 안에서 `yarn workspace @holyseed/backend build && pm2 delete laofus-backend && pm2 start ecosystem.local.config.js --only laofus-backend`. 단순 `pm2 restart`는 캐시된 옛 env를 재사용해 LIVE가 조용히 꺼질 수 있고(2026-07-23 발생), 저장소 루트에서 실행하면 start가 실패해 엔진이 내려간다.
 - 완료 기준: `curl localhost:8001/health` 200, `pm2 env <id>`에서 `LAOFUS_LIVE`·`LAOFUS_SCHEDULER`가 `true`.
 - 잔금은 `laofus.engine_state.cash` 기준(계좌 예수금 아님). 계좌와 DB 보유수량이 다르면 엔진이 주문을 멈춘다.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Tool } from '../registry'
-import { makeZip } from './zip'
+import { makeZip } from '@/lib/zip'
 
 /**
  * 사진 크기 조절 — 전부 브라우저 안에서 처리(서버로 올리지 않음).

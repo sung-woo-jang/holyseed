@@ -454,3 +454,22 @@ button.secondary {
   font-size: 15px;
   line-height: 24px;
 }
+
+/* PDF → 이미지 */
+.page-thumb {
+  width: 100%;
+  height: auto !important;
+  max-height: 200px;
+  object-fit: contain !important;
+  background: #fff;
+}
+
+.page-thumb.placeholder {
+  background: var(--border);
+  border-radius: 6px;
+}
+
+.range-input {
+  width: 180px !important;
+  padding: 8px 12px;
+}

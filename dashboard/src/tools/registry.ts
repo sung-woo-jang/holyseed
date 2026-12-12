@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import youtubeDownload from './youtube-download'
 import imageResize from './image-resize'
+import pdfToImage from './pdf-to-image'
 
 /**
  * 잡기능(도구) 등록부.
@@ -15,6 +16,6 @@ export interface Tool {
   component: ComponentType
 }
 
-export const TOOLS: Tool[] = [youtubeDownload, imageResize]
+export const TOOLS: Tool[] = [youtubeDownload, imageResize, pdfToImage]
 
 export const findTool = (id: string) => TOOLS.find((t) => t.id === id)

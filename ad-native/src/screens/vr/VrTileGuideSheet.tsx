@@ -100,6 +100,7 @@ export default function VrTileGuideSheet({ id, ctx, tiles, onSelect, onClose }: 
   const guide = id ? TILE_GUIDE[id] : undefined;
   const tile = id ? tiles[id] : undefined;
   const mine = guide ? guide.mine(ctx) : null;
+  const calc = guide?.calc ? guide.calc(ctx) : null;
 
   function onLakeLayout(e: LayoutChangeEvent) {
     setLakeW(Math.max(200, Math.floor(e.nativeEvent.layout.width)));
@@ -116,6 +117,31 @@ export default function VrTileGuideSheet({ id, ctx, tiles, onSelect, onClose }: 
       {guide && tile ? (
         <View style={{ gap: 16 }}>
           <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700', lineHeight: 22 }}>{guide.sum}</Text>
+
+          {calc ? (
+            <View style={[styles.calc, { borderColor: theme.border }]}>
+              {calc.map((r, i) => {
+                const last = i === calc.length - 1;
+                return (
+                  <View
+                    key={r.label}
+                    style={[
+                      styles.calcRow,
+                      !last && { borderBottomWidth: 1, borderBottomColor: i === calc.length - 2 ? theme.text : theme.border },
+                    ]}
+                  >
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={{ color: theme.text, fontSize: last ? 14 : 13.5, fontWeight: last ? '800' : '700' }}>{r.label}</Text>
+                      {r.sub ? <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>{r.sub}</Text> : null}
+                    </View>
+                    <Text style={{ color: last ? theme.brand : theme.text, fontSize: last ? 16 : 14, fontWeight: last ? '800' : '700', fontVariant: ['tabular-nums'] }}>
+                      {r.value}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
 
           <View>
             <Text style={[styles.k, { color: theme.textMuted }]}>공식적인 뜻</Text>
@@ -169,6 +195,8 @@ const styles = StyleSheet.create({
   k: { fontSize: 12.5, fontWeight: '700', marginBottom: 5 },
   eq: { marginTop: 8, borderRadius: 8, paddingHorizontal: 11, paddingVertical: 9 },
   lakeBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 8, alignItems: 'center' },
+  calc: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 4 },
+  calcRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
   mine: { borderRadius: 12, padding: 12 },
   warn: { borderWidth: 1, borderRadius: 12, padding: 12 },
   relRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

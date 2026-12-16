@@ -27,6 +27,10 @@ export interface GuideCtx {
   profitRate: number | null;
   cashRatio: number | null;
   cashDiff: number | null;
+  /** 계좌에서 읽은 VR 몫 현금 (예수금 − 라오어 몫) */
+  vrCash: number | null;
+  /** 같은 달러 예수금에서 나간 모으기 누적 매수액 */
+  dcaSpent: number;
   poolUsage: number | null;
   growthRate: number | null;
   /** (E − V) ÷ 2√G — 실력공식의 평가금 보정 */
@@ -37,6 +41,12 @@ export interface GuideCtx {
 
 type Txt = string | ((c: GuideCtx) => string);
 
+export interface CalcRow {
+  label: string;
+  sub?: string;
+  value: string;
+}
+
 export interface TileGuide {
   focus: LakeFocus;
   sum: string;
@@ -46,6 +56,8 @@ export interface TileGuide {
   /** `**굵게**` 표기 지원. 값이 아직 없으면 null */
   mine: (c: GuideCtx) => string | null;
   warn?: string;
+  /** 시트에 펼쳐 보여 줄 계산표(카드에선 한 줄로 잘리는 숫자들). 마지막 줄이 결과 */
+  calc?: (c: GuideCtx) => CalcRow[] | null;
   rel: string[];
 }
 
@@ -181,6 +193,15 @@ export const TILE_GUIDE: Record<string, TileGuide> = {
             ? `계좌에 기록보다 ${b(usd(c.cashDiff))} 더 있어요.`
             : `계좌에 기록보다 ${b(usd(-c.cashDiff))} 적어요.`,
     warn: '차이가 계속 크면 체결 기록이 빠졌거나 잘못 들어갔을 수 있어요.',
+    calc: (c) =>
+      c.vrCash === null || c.cashDiff === null
+        ? null
+        : [
+            { label: '실제 VR 현금', sub: '증권사 예수금 − 라오어 몫', value: usd(c.vrCash) },
+            ...(c.dcaSpent > 0 ? [{ label: '+ 모으기 누적 매수', sub: '같은 예수금에서 나가서 되돌려 더함', value: usd(c.dcaSpent) }] : []),
+            { label: '− 있어야 할 Pool', sub: '앱 장부 기록', value: usd(c.pool) },
+            { label: '= 차이', value: `${c.cashDiff >= 0 ? '+' : ''}${usd(c.cashDiff)}` },
+          ],
     rel: ['pool'],
   },
   depositAmount: {

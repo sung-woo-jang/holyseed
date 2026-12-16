@@ -132,9 +132,9 @@ export default function VrOverviewScreen() {
       limitPct: state.settings.poolLimitPct, g: state.settings.gFactor, deposit: state.settings.depositAmount, bandPct: state.settings.bandPct,
       minBand: state.minBand, maxBand: state.maxBand, quantity: state.quantity, avgPrice: state.avgPrice, price,
       marketValue, costBasis, unrealized: unrealizedProfit, totalAssets, invested: state.investedPrincipal, initial: state.initialCapital,
-      profit, profitRate, cashRatio, cashDiff, poolUsage: poolUsageRate, growthRate, evalTerm: nextV?.evalTerm ?? null, evaluation: nextV?.evaluation ?? null, poolTerm: nextV?.poolTerm ?? null,
+      profit, profitRate, cashRatio, cashDiff, vrCash, dcaSpent, poolUsage: poolUsageRate, growthRate, evalTerm: nextV?.evalTerm ?? null, evaluation: nextV?.evaluation ?? null, poolTerm: nextV?.poolTerm ?? null,
     };
-  }, [state, price, marketValue, costBasis, unrealizedProfit, totalAssets, profit, profitRate, cashRatio, cashDiff, poolUsageRate, growthRate, nextV]);
+  }, [state, price, marketValue, costBasis, unrealizedProfit, totalAssets, profit, profitRate, cashRatio, cashDiff, vrCash, dcaSpent, poolUsageRate, growthRate, nextV]);
 
   async function handleRollover() {
     setRolling(true);

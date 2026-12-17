@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import SheetModal from '../../components/sheets/SheetModal';
 import { useTheme } from '../../lib/theme';
+import { computeLake } from '../../lib/vr-lake-layout';
 import { TILE_GUIDE, resolveTxt, type GuideCtx, type LakeFocus } from '../../lib/vr-tile-guide';
 
 const WATER = '#3182F6';
@@ -26,11 +27,25 @@ function Rich({ text, color, boldColor, size = 13.5 }: { text: string; color: st
   );
 }
 
-function Lake({ focus, width }: { focus: LakeFocus; width: number }) {
+function Lake({ focus, width, ctx }: { focus: LakeFocus; width: number; ctx: GuideCtx }) {
   const theme = useTheme();
   const op = (k: LakeFocus) => (focus === 'all' || focus === k ? 1 : 0.28);
   const waterOp = focus === 'all' || focus === 'water' ? 1 : 0.55;
   const h = (width * 120) / 320;
+  // 내 값으로 그린 좌표. 가격 조회 전이면 null → 예전 고정 그림
+  const lay = computeLake(ctx);
+  const lineColor = (k: 'max' | 'v' | 'min') => (k === 'v' ? WATER : theme.danger);
+  const lineName = { max: '최대 밴드 · 매도', v: 'V (목표)', min: '최소 밴드 · 매수' } as const;
+  const staticLines = [
+    { key: 'max' as const, y: 22, labelY: 17, label: lineName.max, crossed: false },
+    { key: 'v' as const, y: 42, labelY: 37, label: lineName.v, crossed: false },
+    { key: 'min' as const, y: 64, labelY: 76, label: lineName.min, crossed: false },
+  ];
+  const lines = lay ? lay.lines : staticLines;
+  const waterY = lay ? lay.waterY : 36;
+  const pond = lay?.pond ?? null;
+  const poolY = pond ? pond.poolY : 62;
+
   return (
     <Svg width={width} height={h} viewBox="0 0 320 120">
       <G opacity={0.55}>
@@ -38,35 +53,51 @@ function Lake({ focus, width }: { focus: LakeFocus; width: number }) {
         <Path d="M200 46 V104 H304 V46" stroke={theme.text} strokeWidth={2} fill="none" />
         <Path d="M156 84 H200" stroke={theme.text} strokeWidth={3} fill="none" />
       </G>
-      <Rect x={18} y={36} width={136} height={66} fill={WATER} opacity={0.18 + 0.3 * waterOp} />
-      <Rect x={202} y={62} width={100} height={40} fill={POOL_COLOR} opacity={0.18 + 0.3 * op('pool')} />
-      <G opacity={op('max')}>
-        <Line x1={18} x2={154} y1={22} y2={22} stroke={theme.danger} strokeWidth={2} strokeDasharray="5 4" />
-        <SvgText x={22} y={17} fontSize={9} fontWeight="700" fill={theme.danger}>
-          최대 밴드 · 매도
-        </SvgText>
-      </G>
-      <G opacity={op('v')}>
-        <Line x1={18} x2={154} y1={42} y2={42} stroke={WATER} strokeWidth={2} strokeDasharray="5 4" />
-        <SvgText x={22} y={37} fontSize={9} fontWeight="700" fill={WATER}>
-          V (목표)
-        </SvgText>
-      </G>
-      <G opacity={op('min')}>
-        <Line x1={18} x2={154} y1={64} y2={64} stroke={theme.danger} strokeWidth={2} strokeDasharray="5 4" />
-        <SvgText x={22} y={76} fontSize={9} fontWeight="700" fill={theme.danger}>
-          최소 밴드 · 매수
-        </SvgText>
-      </G>
+      {lay ? (
+        // 세로축을 잘라 그렸다는 표시(왼쪽 벽의 끊김)
+        <Path d="M11 99 L21 95 M11 103 L21 99" stroke={theme.text} strokeWidth={1.5} opacity={0.55} />
+      ) : null}
+      <Rect x={18} y={waterY} width={136} height={Math.max(0, 102 - waterY)} fill={WATER} opacity={0.18 + 0.3 * waterOp} />
+      <Rect x={202} y={poolY} width={100} height={Math.max(0, 102 - poolY)} fill={POOL_COLOR} opacity={0.18 + 0.3 * op('pool')} />
+      {lines.map((l) => (
+        <G key={l.key} opacity={op(l.key)}>
+          <Line x1={18} x2={154} y1={l.y} y2={l.y} stroke={lineColor(l.key)} strokeWidth={2} strokeDasharray="5 4" />
+          <SvgText
+            x={lay ? 152 : 22}
+            y={l.labelY}
+            fontSize={l.crossed ? 9.5 : 9}
+            fontWeight={l.crossed ? '800' : '700'}
+            fill={lineColor(l.key)}
+            textAnchor={lay ? 'end' : 'start'}
+          >
+            {l.label}
+          </SvgText>
+        </G>
+      ))}
       <G opacity={op('water')}>
-        <SvgText x={22} y={96} fontSize={9.5} fontWeight="700" fill={theme.text}>
-          평가금 = 물 높이
+        <SvgText x={22} y={98} fontSize={9.5} fontWeight="700" fill={theme.text}>
+          {lay ? lay.waterLabel : '평가금 = 물 높이'}
         </SvgText>
       </G>
       <G opacity={op('pool')}>
-        <SvgText x={214} y={86} fontSize={10} fontWeight="700" fill={POOL_COLOR}>
-          Pool (현금)
-        </SvgText>
+        {pond ? (
+          <>
+            <Line x1={202} x2={302} y1={pond.limitY} y2={pond.limitY} stroke={theme.text} strokeWidth={1.2} strokeDasharray="3 3" opacity={0.7} />
+            <SvgText x={300} y={Math.min(pond.limitY + 9, 101)} fontSize={8} fontWeight="700" fill={theme.text} opacity={0.75} textAnchor="end">
+              한도선
+            </SvgText>
+            <SvgText x={204} y={42} fontSize={8} fontWeight="700" fill={theme.text} opacity={0.7}>
+              {pond.startLabel}
+            </SvgText>
+            <SvgText x={206} y={pond.poolLabelY} fontSize={10} fontWeight="700" fill={POOL_COLOR}>
+              {pond.poolLabel}
+            </SvgText>
+          </>
+        ) : (
+          <SvgText x={214} y={86} fontSize={10} fontWeight="700" fill={POOL_COLOR}>
+            Pool (현금)
+          </SvgText>
+        )}
       </G>
       <G opacity={op('valve')}>
         <Rect x={172} y={78} width={12} height={12} rx={6} fill="none" stroke={theme.text} strokeWidth={2} />
@@ -154,7 +185,7 @@ export default function VrTileGuideSheet({ id, ctx, tiles, onSelect, onClose }: 
           <View>
             <Text style={[styles.k, { color: theme.textMuted }]}>저수지로 보면</Text>
             <View onLayout={onLakeLayout} style={[styles.lakeBox, { borderColor: theme.border, backgroundColor: theme.bg }]}>
-              <Lake focus={guide.focus} width={lakeW - 22} />
+              <Lake focus={guide.focus} width={lakeW - 22} ctx={ctx} />
             </View>
             <Rich text={guide.lake} color={theme.text} />
           </View>

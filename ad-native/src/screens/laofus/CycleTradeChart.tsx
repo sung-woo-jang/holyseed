@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
-import { Text, View, type GestureResponderEvent } from 'react-native';
-import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import { useId } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Svg, { Circle, ClipPath, Defs, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import type { TradeDto } from '../../api/laofus';
-import { scrubLock } from '../../lib/chart-touch';
+import { autoScale, useChartViewport } from '../../lib/chart-viewport';
 import { useTheme } from '../../lib/theme';
 import ChartLegend from '../../components/charts/ChartLegend';
 
@@ -16,10 +17,6 @@ function kstDate(iso: string): string {
   return new Date(iso).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' });
 }
 
-/** SVG 차트 끝점 라벨이 플롯 영역 밖으로 잘리지 않도록 y좌표를 경계 안으로 고정 */
-function clampLabelY(y: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, y));
-}
 /** 두 라벨의 y좌표가 minGap보다 가까우면 중간점 기준으로 서로 밀어내 겹침을 방지 */
 function resolveLabelPair(y1: number, y2: number, minGap: number): [number, number] {
   const gap = y2 - y1;
@@ -30,51 +27,63 @@ function resolveLabelPair(y1: number, y2: number, minGap: number): [number, numb
 }
 
 const AVG_COLOR = '#A78BFA';
+const H = 240;
+const PAD = { l: 8, r: 56, t: 16, b: 24 };
+/** 처음 보일 체결 수(최근 기준) */
+const INITIAL_SPAN = 30;
 
 interface CycleTradeChartProps {
   trades: TradeDto[];
   width: number;
-  /** 그래프를 드래그 없이 눌러서 뗐을 때 그 지점의 체결 — 체결 상세로 이동용 */
+  /** 점을 탭했을 때 그 체결 — 체결 상세로 이동용 */
   onPick?: (trade: TradeDto) => void;
 }
 
-/** 사이클 내 체결가 vs 평단 라인차트 (웹 대시보드 CycleChart에서 이식 — 마우스 호버 대신 터치) */
+/**
+ * 사이클 내 체결가 vs 평단 라인차트 — 트레이딩뷰식 조작(useChartViewport).
+ * 좌우로 밀어 이동, 두 손가락 확대, 길게 눌러 십자선(손 떼도 남음), 값은 위 범례에 표시.
+ */
 export default function CycleTradeChart({ trades, width, onPick }: CycleTradeChartProps) {
   const theme = useTheme();
-  const [hover, setHover] = useState<number | null>(null);
-  const touch = useRef({ startX: 0, moved: false, idx: null as number | null });
-
+  const clipId = `cyc-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const pts = trades.filter((t) => t.kind !== '이월');
+  const W = Math.max(280, width);
+  const plotW = W - PAD.l - PAD.r;
+  const vp = useChartViewport({
+    n: pts.length,
+    plotL: PAD.l,
+    plotW,
+    initialSpan: INITIAL_SPAN,
+    onTapIndex: onPick ? (i) => pts[i] && onPick(pts[i]!) : undefined,
+  });
   if (pts.length < 2) return null;
 
-  const W = Math.max(280, width);
-  const H = 240;
-  const PAD = { l: 48, r: 76, t: 16, b: 28 };
-  const xs = (i: number) => PAD.l + (i / (pts.length - 1)) * (W - PAD.l - PAD.r);
-  const prices = pts.flatMap((t) => [n(t.price), n(t.avgAfter)]);
-  const yMin = Math.floor(Math.min(...prices) / 20) * 20;
-  const yMax = Math.ceil(Math.max(...prices) / 20) * 20;
-  const ys = (v: number) => PAD.t + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - PAD.t - PAD.b);
+  const { i0, i1, x: xs, cross } = vp;
+  const visible = pts.slice(i0, i1 + 1);
+  const scale = autoScale(visible.flatMap((t) => [n(t.price), n(t.avgAfter)]));
+  const plotH = H - PAD.t - PAD.b;
+  const ys = (v: number) => PAD.t + (1 - (v - scale.lo) / (scale.hi - scale.lo || 1)) * plotH;
   const path = (get: (t: TradeDto) => number) =>
-    pts.map((t, i) => `${i === 0 ? 'M' : 'L'}${xs(i).toFixed(1)},${ys(get(t)).toFixed(1)}`).join(' ');
-
-  const ticks: number[] = [];
-  for (let v = yMin; v <= yMax; v += Math.max(20, Math.round((yMax - yMin) / 4 / 20) * 20)) ticks.push(v);
+    visible.map((t, k) => `${k === 0 ? 'M' : 'L'}${xs(i0 + k).toFixed(1)},${ys(get(t)).toFixed(1)}`).join(' ');
 
   const last = pts[pts.length - 1]!;
-  const hv = hover !== null ? pts[hover] : null;
+  const shown = cross != null ? pts[cross]! : last;
+  const dotR = vp.span > 45 ? 2.5 : 4;
+  const every = Math.max(1, Math.ceil(vp.span / 5));
+  const inPlot = (x: number) => x >= PAD.l + 14 && x <= W - PAD.r - 14;
 
+  // 매도 라벨: 보이는 것만, 가까우면 위로 쌓기
   let lastLabelX = -Infinity;
   let stack = 0;
-  const sellLabels = pts
-    .map((t, i) => ({ t, i }))
+  const sellLabels = visible
+    .map((t, k) => ({ t, i: i0 + k }))
     .filter(({ t }) => t.side === 'SELL')
     .map(({ t, i }) => {
       const x = xs(i);
       const y = ys(n(t.price));
       stack = x - lastLabelX < 60 ? stack + 1 : 0;
       lastLabelX = x;
-      const labelY = clampLabelY(y - 40 - stack * 36, PAD.t + 18, y - 22);
+      const labelY = Math.min(y - 22, Math.max(PAD.t + 18, y - 40 - stack * 36));
       // 매도 시 평단은 변동 없음(엔진 로직) → avgAfter가 곧 이 매도분의 원가
       const profit = (n(t.price) - n(t.avgAfter)) * n(t.quantity);
       const text = `${t.kind} ${usd(n(t.price))}`;
@@ -83,144 +92,136 @@ export default function CycleTradeChart({ trades, width, onPick }: CycleTradeCha
       return { x, y, labelY, text, profitText, profit, boxW };
     });
 
-  function pickIndex(locationX: number) {
-    const rel = (locationX - PAD.l) / (W - PAD.l - PAD.r);
-    const idx = Math.max(0, Math.min(pts.length - 1, Math.round(rel * (pts.length - 1))));
-    touch.current.idx = idx;
-    setHover(idx);
-  }
-  function handleGrant(e: GestureResponderEvent) {
-    touch.current = { startX: e.nativeEvent.locationX, moved: false, idx: null };
-    pickIndex(e.nativeEvent.locationX);
-  }
-  function handleMove(e: GestureResponderEvent) {
-    if (Math.abs(e.nativeEvent.locationX - touch.current.startX) > 8) touch.current.moved = true;
-    pickIndex(e.nativeEvent.locationX);
-  }
-  function handleRelease() {
-    const { moved, idx } = touch.current;
-    setHover(null);
-    // 드래그로 훑어본 게 아니라 한 점을 눌렀다 뗀 경우만 상세로 이동
-    if (!moved && idx != null && pts[idx]) onPick?.(pts[idx]!);
-  }
-
   const gridColor = theme.dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
   const priceColor = theme.brand;
+  const tagBg = theme.dark ? '#0F1115' : '#191F28';
+  const axisX = W - PAD.r;
+  const clampY = (y: number) => Math.min(H - PAD.b - 8, Math.max(PAD.t + 2, y));
+  const [lastPriceY, lastAvgY] = resolveLabelPair(clampY(ys(n(last.price))), clampY(ys(n(last.avgAfter))), 18);
+
+  const crossX = cross != null ? xs(cross) : 0;
+  const crossY = cross != null ? Math.min(H - PAD.b, Math.max(PAD.t, vp.crossY ?? ys(n(shown.price)))) : 0;
+  const crossVal = scale.lo + (1 - (crossY - PAD.t) / plotH) * (scale.hi - scale.lo);
+  const crossDate = cross != null ? kstDate(shown.date) : '';
+  const dateTagW = crossDate.length * 6.5 + 12;
+  const dateTagX = Math.max(PAD.l, Math.min(axisX - dateTagW, crossX - dateTagW / 2));
 
   return (
     <View>
-      <View style={{ marginBottom: 6 }}>
+      <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>
+        {`${shown.seq}차 · ${kstDate(shown.date)} · ${shown.kind}${cross == null ? ' · 최근' : ''}  ·  T ${n(shown.tBefore)}→${n(shown.tAfter)} · 잔금 ${usd(n(shown.cashAfter))}`}
+      </Text>
+      <View style={{ marginBottom: 6, marginTop: -4 }}>
         <ChartLegend
           items={[
-            { kind: 'line', color: priceColor, label: '체결가', value: usd(n(last.price)) },
-            { kind: 'line', color: AVG_COLOR, label: '체결 후 평단', value: usd(n(last.avgAfter)) },
-            ...(sellLabels.length > 0 ? [{ kind: 'dash' as const, color: theme.danger, label: '매도 체결 (쿼터매도·전량매도, 손익)' }] : []),
+            { kind: 'line', color: priceColor, label: '체결가', value: usd(n(shown.price)) },
+            { kind: 'line', color: AVG_COLOR, label: '체결 후 평단', value: usd(n(shown.avgAfter)) },
+            ...(sellLabels.length > 0 ? [{ kind: 'dash' as const, color: theme.danger, label: '매도 체결 (손익)' }] : []),
           ]}
-          hint={onPick ? '그래프를 짚고 좌우로 밀면 체결별 값이 보이고, 점을 눌렀다 떼면 체결 상세로 이동해요.' : undefined}
         />
       </View>
 
-      <View
-        style={{ width: W, height: H }}
-        onStartShouldSetResponder={() => true}
-        onMoveShouldSetResponder={() => true}
-        {...scrubLock(handleGrant)}
-        onResponderMove={handleMove}
-        onResponderRelease={handleRelease}
-        onResponderTerminate={() => setHover(null)}
-      >
-        <Svg width={W} height={H}>
-          {ticks.map((v) => (
-            <G key={v}>
-              <Line x1={PAD.l} x2={W - PAD.r} y1={ys(v)} y2={ys(v)} stroke={gridColor} strokeWidth={1} />
-              <SvgText x={PAD.l - 6} y={ys(v) + 4} textAnchor="end" fontSize={10} fill={theme.textMuted}>
-                {v}
-              </SvgText>
-            </G>
-          ))}
-          <Line x1={PAD.l} x2={W - PAD.r} y1={H - PAD.b} y2={H - PAD.b} stroke={theme.border} strokeWidth={1} />
+      <GestureDetector gesture={vp.gesture}>
+        <View ref={vp.webRef} style={{ width: W, height: H }} collapsable={false}>
+          <Svg width={W} height={H}>
+            <Defs>
+              <ClipPath id={clipId}>
+                <Rect x={PAD.l} y={0} width={plotW} height={H - PAD.b} />
+              </ClipPath>
+            </Defs>
 
-          {pts.map((t, i) =>
-            i % Math.ceil(pts.length / 8) === 0 || i === pts.length - 1 ? (
-              <SvgText key={i} x={xs(i)} y={H - PAD.b + 14} textAnchor="middle" fontSize={10} fill={theme.textMuted}>
-                {kstDate(t.date)}
-              </SvgText>
-            ) : null,
-          )}
-
-          {hv && (
-            <Line
-              x1={xs(hover as number)}
-              x2={xs(hover as number)}
-              y1={PAD.t}
-              y2={H - PAD.b}
-              stroke={theme.textMuted}
-              strokeWidth={1}
-              strokeDasharray="3,3"
-            />
-          )}
-
-          <Path d={path((t) => n(t.avgAfter))} fill="none" stroke={AVG_COLOR} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-          <Path d={path((t) => n(t.price))} fill="none" stroke={priceColor} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-
-          {pts.map((t, i) => (
-            <G key={i}>
-              <Circle cx={xs(i)} cy={ys(n(t.price))} r={hover === i ? 5 : 4} fill={priceColor} stroke={theme.card} strokeWidth={2} />
-              <Circle cx={xs(i)} cy={ys(n(t.avgAfter))} r={hover === i ? 5 : 4} fill={AVG_COLOR} stroke={theme.card} strokeWidth={2} />
-            </G>
-          ))}
-
-          {sellLabels.map((s, idx) => (
-            <G key={idx}>
-              <Line x1={s.x} x2={s.x} y1={s.y - 6} y2={s.labelY + 16} stroke={theme.danger} strokeWidth={1} strokeDasharray="2,2" />
-              <Rect x={s.x - s.boxW / 2} y={s.labelY - 18} width={s.boxW} height={32} rx={4} fill={theme.card} stroke={theme.danger} strokeWidth={1} />
-              <SvgText x={s.x} y={s.labelY - 5} textAnchor="middle" fontSize={11} fontWeight="700" fill={theme.danger}>
-                {s.text}
-              </SvgText>
-              <SvgText x={s.x} y={s.labelY + 10} textAnchor="middle" fontSize={11} fontWeight="700" fill={s.profit >= 0 ? theme.brand : theme.danger}>
-                {s.profitText}
-              </SvgText>
-            </G>
-          ))}
-
-          {(() => {
-            const [priceY, avgY] = resolveLabelPair(ys(n(last.price)), ys(n(last.avgAfter)), 14);
-            const clamp = (y: number) => clampLabelY(y, PAD.t + 8, H - PAD.b - 2);
-            return (
-              <G>
-                <SvgText x={xs(pts.length - 1) + 8} y={clamp(priceY) + 4} fontSize={11} fill={theme.text}>
-                  {usd(n(last.price))}
-                </SvgText>
-                <SvgText x={xs(pts.length - 1) + 8} y={clamp(avgY) + 4} fontSize={11} fill={theme.text}>
-                  {usd(n(last.avgAfter))}
+            {scale.ticks.map((v) => (
+              <G key={v}>
+                <Line x1={PAD.l} x2={axisX} y1={ys(v)} y2={ys(v)} stroke={gridColor} strokeWidth={1} />
+                <SvgText x={axisX + 6} y={ys(v) + 4} fontSize={10} fill={theme.textMuted}>
+                  {v}
                 </SvgText>
               </G>
-            );
-          })()}
+            ))}
+            <Line x1={PAD.l} x2={axisX} y1={H - PAD.b} y2={H - PAD.b} stroke={theme.border} strokeWidth={1} />
 
-          {hv &&
-            (() => {
-              const boxW = 156;
-              const boxH = 52;
-              const bx = Math.max(4, Math.min(W - boxW - 4, xs(hover as number) - boxW / 2));
-              const by = PAD.t + 4;
-              return (
-                <G>
-                  <Rect x={bx} y={by} width={boxW} height={boxH} rx={8} fill={theme.dark ? '#0F1115' : '#191F28'} opacity={0.95} />
-                  <SvgText x={bx + 10} y={by + 16} fontSize={10} fill="rgba(255,255,255,0.6)">
-                    {`${hv.seq}차 · ${kstDate(hv.date)} · ${hv.kind}`}
+            {visible.map((t, k) => {
+              const i = i0 + k;
+              return i % every === 0 && inPlot(xs(i)) ? (
+                <SvgText key={i} x={xs(i)} y={H - PAD.b + 15} textAnchor="middle" fontSize={10} fill={theme.textMuted}>
+                  {kstDate(t.date)}
+                </SvgText>
+              ) : null;
+            })}
+
+            <G clipPath={`url(#${clipId})`}>
+              <Path d={path((t) => n(t.avgAfter))} fill="none" stroke={AVG_COLOR} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+              <Path d={path((t) => n(t.price))} fill="none" stroke={priceColor} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+
+              {visible.map((t, k) => (
+                <G key={i0 + k}>
+                  <Circle cx={xs(i0 + k)} cy={ys(n(t.price))} r={dotR} fill={priceColor} stroke={theme.card} strokeWidth={dotR > 3 ? 2 : 1} />
+                  <Circle cx={xs(i0 + k)} cy={ys(n(t.avgAfter))} r={dotR} fill={AVG_COLOR} stroke={theme.card} strokeWidth={dotR > 3 ? 2 : 1} />
+                </G>
+              ))}
+
+              {sellLabels.map((s, idx) => (
+                <G key={idx}>
+                  <Line x1={s.x} x2={s.x} y1={s.y - 6} y2={s.labelY + 16} stroke={theme.danger} strokeWidth={1} strokeDasharray="2,2" />
+                  <Rect x={s.x - s.boxW / 2} y={s.labelY - 18} width={s.boxW} height={32} rx={4} fill={theme.card} stroke={theme.danger} strokeWidth={1} />
+                  <SvgText x={s.x} y={s.labelY - 5} textAnchor="middle" fontSize={11} fontWeight="700" fill={theme.danger}>
+                    {s.text}
                   </SvgText>
-                  <SvgText x={bx + 10} y={by + 30} fontSize={10.5} fontWeight="700" fill="#fff">
-                    {`체결가 ${usd(n(hv.price))} · 평단 ${usd(n(hv.avgAfter))}`}
-                  </SvgText>
-                  <SvgText x={bx + 10} y={by + 44} fontSize={9.5} fill="rgba(255,255,255,0.75)">
-                    {`T ${n(hv.tBefore)}→${n(hv.tAfter)} · 잔금 ${usd(n(hv.cashAfter))}`}
+                  <SvgText x={s.x} y={s.labelY + 10} textAnchor="middle" fontSize={11} fontWeight="700" fill={s.profit >= 0 ? theme.brand : theme.danger}>
+                    {s.profitText}
                   </SvgText>
                 </G>
-              );
-            })()}
-        </Svg>
-      </View>
+              ))}
+
+              {cross != null && (
+                <G>
+                  <Line x1={crossX} x2={crossX} y1={0} y2={H - PAD.b} stroke={theme.textMuted} strokeWidth={1} strokeDasharray="3,3" />
+                  <Line x1={PAD.l} x2={axisX} y1={crossY} y2={crossY} stroke={theme.textMuted} strokeWidth={1} strokeDasharray="3,3" />
+                  <Circle cx={crossX} cy={ys(n(shown.price))} r={5.5} fill={theme.card} stroke={priceColor} strokeWidth={2.5} />
+                  <Circle cx={crossX} cy={ys(n(shown.avgAfter))} r={5.5} fill={theme.card} stroke={AVG_COLOR} strokeWidth={2.5} />
+                </G>
+              )}
+            </G>
+
+            {/* 오른쪽 축의 마지막 값 태그 — 트레이딩뷰처럼 현재 값 위치 */}
+            <Rect x={axisX + 1} y={lastAvgY - 8} width={PAD.r - 1} height={16} rx={3} fill={AVG_COLOR} />
+            <SvgText x={axisX + 5} y={lastAvgY + 4} fontSize={10} fontWeight="700" fill="#fff">
+              {n(last.avgAfter).toFixed(2)}
+            </SvgText>
+            <Rect x={axisX + 1} y={lastPriceY - 8} width={PAD.r - 1} height={16} rx={3} fill={priceColor} />
+            <SvgText x={axisX + 5} y={lastPriceY + 4} fontSize={10} fontWeight="700" fill="#fff">
+              {n(last.price).toFixed(2)}
+            </SvgText>
+
+            {cross != null && (
+              <G>
+                <Rect x={axisX + 1} y={crossY - 8} width={PAD.r - 1} height={16} rx={3} fill={tagBg} />
+                <SvgText x={axisX + 5} y={crossY + 4} fontSize={10} fontWeight="700" fill="#fff">
+                  {crossVal.toFixed(2)}
+                </SvgText>
+                <Rect x={dateTagX} y={H - PAD.b + 2} width={dateTagW} height={17} rx={3} fill={tagBg} />
+                <SvgText x={dateTagX + dateTagW / 2} y={H - PAD.b + 14} textAnchor="middle" fontSize={10} fontWeight="700" fill="#fff">
+                  {crossDate}
+                </SvgText>
+              </G>
+            )}
+          </Svg>
+
+          {!vp.atLatest && (
+            <Pressable
+              onPress={vp.toLatest}
+              hitSlop={8}
+              style={{ position: 'absolute', right: PAD.r + 6, bottom: PAD.b + 8, backgroundColor: tagBg, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, opacity: 0.92 }}
+            >
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>최근 ›</Text>
+            </Pressable>
+          )}
+        </View>
+      </GestureDetector>
+
+      <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 6, opacity: 0.85 }}>
+        {`좌우로 밀어 이동 · 두 손가락으로 확대 · 길게 눌러 값 보기${onPick ? ' · 점을 누르면 체결 상세' : ''} · 두 번 탭하면 전체/최근 ${INITIAL_SPAN}개`}
+      </Text>
     </View>
   );
 }

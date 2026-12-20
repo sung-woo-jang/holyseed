@@ -14,8 +14,6 @@ import QueryError from '../../components/common/QueryError';
 
 type Props = NativeStackScreenProps<StrategyStackParamList, 'LaofusCycleDetail'>;
 
-/** 거래 1건당 최소 폭(px) — 이보다 촘촘해지면 가로 스크롤 (웹 대시보드와 동일했던 값) */
-const CHART_POINT_WIDTH = 28;
 
 function n(v: string | number | null | undefined): number {
   return Number(v ?? 0);
@@ -222,14 +220,12 @@ export default function LaofusCycleDetailScreen({ route, navigation }: Props) {
       </View>
 
       <View style={[styles.chartCard, { backgroundColor: theme.card, borderColor: theme.border }]} onLayout={onCardLayout}>
-        <Text style={[styles.chartTitle, { color: theme.textMuted }]}>체결가 · 평단 추이 · 점을 누르면 체결 상세</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <CycleTradeChart
-            trades={c.trades}
-            width={Math.max(cardWidth, real.length * CHART_POINT_WIDTH)}
-            onPick={(t) => navigation.navigate('LaofusTradeDetail', { cycleNo: c.cycleNo, tradeId: t.id })}
-          />
-        </ScrollView>
+        <Text style={[styles.chartTitle, { color: theme.textMuted }]}>체결가 · 평단 추이</Text>
+        <CycleTradeChart
+          trades={c.trades}
+          width={cardWidth - 28}
+          onPick={(t) => navigation.navigate('LaofusTradeDetail', { cycleNo: c.cycleNo, tradeId: t.id })}
+        />
       </View>
 
       <View style={[styles.listCard, { backgroundColor: theme.card, borderColor: theme.border }]}>

@@ -9,6 +9,10 @@ export interface VrSettings {
   bandPct: number;
   depositAmount: number;
   poolLimitPct: number;
+  /** 예약 계단 칸 수 (매수·매도 각각, 1~10) */
+  ladderSteps: number;
+  /** 목표 칸 간격 % — 칸당 수량 = max(1, round(보유 × 이 값%)) */
+  ladderStepPct: number;
   cardOrder: string[];
   hiddenCards: string[];
 }
@@ -100,6 +104,9 @@ export interface VrState {
   minBand: number;
   maxBand: number;
   usablePool: number;
+  /** 예약 계단 칸 수와 지금 보유 기준 칸당 수량 (엔진과 같은 계산) */
+  ladderSteps?: number;
+  ladderLot?: number;
   v2Preview: number | null;
   /** 다음 V 계산 내역 — 가격을 못 구했으면 null */
   nextV?: VrNextV | null;
@@ -167,6 +174,6 @@ export const vrApi = {
     api.post<VrFill>('/vr/fills', dto).then((r) => r.data),
   deleteFill: (id: number) => api.post(`/vr/fills/${id}/delete`).then((r) => r.data),
   rollover: (dto: { newStartDate?: string; deposit?: number }) => api.post('/vr/cycles/rollover', dto).then((r) => r.data),
-  updateSettings: (dto: Partial<Pick<VrSettings, 'symbol' | 'gFactor' | 'bandPct' | 'depositAmount' | 'poolLimitPct' | 'cardOrder' | 'hiddenCards'>>) =>
+  updateSettings: (dto: Partial<Pick<VrSettings, 'symbol' | 'gFactor' | 'bandPct' | 'depositAmount' | 'poolLimitPct' | 'ladderSteps' | 'ladderStepPct' | 'cardOrder' | 'hiddenCards'>>) =>
     api.post<VrSettings>('/vr/settings/update', dto).then((r) => r.data),
 };

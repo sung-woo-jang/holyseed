@@ -3,7 +3,16 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { VrSetting, VrCycle, VrFill, VrFillKind, VrEvent } from './entities';
 import { CreateFillDto, CreateCycleDto, RolloverCycleDto, UpdateSettingsDto } from './dto/request';
-import { buildVCalc, computeBand, computeV2Skill, nextMonday, fridayAfterTwoWeeks, type VCalc } from './core';
+import {
+  buildVCalc,
+  computeBand,
+  computeV2Skill,
+  nextMonday,
+  fridayAfterTwoWeeks,
+  ladderStepsFor,
+  lotSizeFor,
+  type VCalc,
+} from './core';
 import { VrEvaluationService } from './services/vr-evaluation.service';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -91,6 +100,9 @@ export class VrService {
       usablePool: currentCycle
         ? round2(pool - (currentCycle.poolStart * (100 - settings.poolLimitPct)) / 100)
         : round2(pool * (settings.poolLimitPct / 100)),
+      /** 예약 계단 — 칸 수와 지금 보유 기준 칸당 수량 (엔진과 같은 계산) */
+      ladderSteps: ladderStepsFor(settings),
+      ladderLot: lotSizeFor(quantity, settings.ladderStepPct),
       ...(await this.getPrincipalSummary()),
     };
   }

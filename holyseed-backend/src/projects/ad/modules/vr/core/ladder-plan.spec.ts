@@ -1,4 +1,5 @@
-import { planLadder, missingRungs, marketableQty } from './ladder-plan';
+import { planLadder, missingRungs, marketableQty, lotSizeFor, ladderStepsFor } from './ladder-plan';
+import { buildBuyLadder, buildSellLadder } from './ladder';
 import { tradingWindowOpen, UsMarketCalendar } from './session';
 
 // 2026-09-30 실제 사이클 8 값
@@ -83,5 +84,63 @@ describe('tradingWindowOpen', () => {
     expect(tradingWindowOpen(cal, new Date('2026-09-30T09:00:30+09:00'))).toBe(true);
     expect(tradingWindowOpen(cal, new Date('2026-10-01T03:00:00+09:00'))).toBe(true);
     expect(tradingWindowOpen(cal, new Date('2026-09-30T08:55:00+09:00'))).toBe(false);
+  });
+});
+
+describe('칸당 수량(lot)', () => {
+  it('보유 × 목표%를 반올림, 최소 1주', () => {
+    expect(lotSizeFor(121, 1)).toBe(1);
+    expect(lotSizeFor(300, 1)).toBe(3);
+    expect(lotSizeFor(1000, 1)).toBe(10);
+    expect(lotSizeFor(0, 1)).toBe(1);
+    expect(lotSizeFor(300, 0.5)).toBe(2);
+  });
+
+  it('칸 수는 1~10으로 자르고 없으면 3', () => {
+    expect(ladderStepsFor({})).toBe(3);
+    expect(ladderStepsFor({ ladderSteps: 0 })).toBe(1);
+    expect(ladderStepsFor({ ladderSteps: 50 })).toBe(10);
+  });
+
+  it('lot 1이면 예전과 같은 칸', () => {
+    const a = planLadder({ ...base, steps: 3 });
+    const b = planLadder({ ...base, steps: 3, lot: 1 });
+    expect(b).toEqual(a);
+    expect(a.buys.every((r) => r.quantity === 1)).toBe(true);
+  });
+
+  it('lot 3이면 직전 보유가 3씩 건너뛰고 칸마다 3주', () => {
+    const { buys, sells } = planLadder({ ...base, quantity: 300, steps: 3, lot: 3, pool: 1e6, cyclePoolStart: 1e6 });
+    expect(buys.map((r) => r.prevQty)).toEqual([300, 303, 306]);
+    expect(buys.map((r) => r.quantity)).toEqual([3, 3, 3]);
+    expect(buys[0]!.price).toBe(Math.round((base.minBand / 300) * 100) / 100);
+    expect(sells.map((r) => r.prevQty)).toEqual([300, 297, 294]);
+  });
+
+  it('Pool 한도는 가격 × lot으로 누적', () => {
+    // 쓸 수 있는 돈 $150 — 칸 하나(약 $73.18 × 2 = $146.36)만 들어감
+    const { buys } = planLadder({ ...base, pool: 655.83 + 150, steps: 3, lot: 2 });
+    expect(buys).toHaveLength(1);
+    expect(buys[0]!.quantity).toBe(2);
+  });
+
+  it('매도 마지막 칸은 남은 보유만큼', () => {
+    const { sells } = planLadder({ ...base, quantity: 5, steps: 3, lot: 3 });
+    expect(sells.map((r) => r.quantity)).toEqual([3, 2]);
+  });
+
+  it('부분 체결로 남은 수량이 lot보다 적어도 걸린 칸으로 본다', () => {
+    const plan = planLadder({ ...base, quantity: 300, steps: 2, lot: 3, pool: 1e6, cyclePoolStart: 1e6 });
+    const open = [{ side: 'BUY' as const, price: plan.buys[0]!.price, quantity: 1 }];
+    expect(missingRungs(plan.buys, open)).toEqual([plan.buys[1]]);
+  });
+
+  it('계단표(ladder.ts)도 같은 칸·수량', () => {
+    const plan = planLadder({ ...base, quantity: 300, steps: 3, lot: 3, pool: 1e6, cyclePoolStart: 1e6 });
+    const rows = buildBuyLadder({ quantity: 300, minBand: base.minBand, pool: 1e6, usablePool: 1e6, steps: 3, lot: 3 });
+    expect(rows.map((r) => r.triggerPrice)).toEqual(plan.buys.map((r) => r.price));
+    expect(rows.map((r) => r.qtyAfter)).toEqual([303, 306, 309]);
+    const sell = buildSellLadder({ quantity: 5, maxBand: base.maxBand, pool: 0, steps: 3, lot: 3 });
+    expect(sell.map((r) => r.qtyAfter)).toEqual([2, 0]);
   });
 });

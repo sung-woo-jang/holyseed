@@ -83,7 +83,7 @@ export class OwnerToolsMcpService {
       {
         title: 'VR 계단식 예약 매수/매도표',
         description:
-          '1주씩 순차 체결 가정의 예약표. 매수 트리거가 = 최소밴드 ÷ (매수 직전 보유수량), 매도 트리거가 = 최대밴드 ÷ (매도 직전 보유수량). Pool 누적 차감/가산과 75% 사용 한도 초과 여부 포함. 참조/시뮬레이션 용도 (실제 예약주문 아님).',
+          '칸당 N주씩(실제 엔진과 같은 칸당 수량 = max(1, round(보유 × 목표 칸 간격%))) 순차 체결 가정의 예약표. 매수 트리거가 = 최소밴드 ÷ (매수 직전 보유수량), 매도 트리거가 = 최대밴드 ÷ (매도 직전 보유수량). Pool 누적 차감/가산과 75% 사용 한도 초과 여부 포함. 참조/시뮬레이션 용도 (실제 예약주문 아님).',
         inputSchema: { steps: z.number().optional().describe('행 수 (기본 15)') },
       },
       ({ steps }) =>
@@ -96,12 +96,14 @@ export class OwnerToolsMcpService {
             pool: state.pool,
             usablePool: state.usablePool,
             steps: n,
+            lot: state.ladderLot,
           });
           const sell = buildSellLadder({
             quantity: state.quantity,
             maxBand: state.maxBand,
             pool: state.pool,
             steps: n,
+            lot: state.ladderLot,
           });
           return {
             기준: {
@@ -110,14 +112,22 @@ export class OwnerToolsMcpService {
               최대밴드: state.maxBand,
               Pool: state.pool,
               사용가능Pool: state.usablePool,
+              칸당수량: state.ladderLot,
+              실제예약칸수: state.ladderSteps,
             },
             매수표: buy.map((r) => ({
               체결후보유: r.qtyAfter,
               트리거가: r.triggerPrice,
+              수량: r.quantity,
               Pool잔액: r.poolAfter,
               한도초과: r.exceedsLimit,
             })),
-            매도표: sell.map((r) => ({ 체결후보유: r.qtyAfter, 트리거가: r.triggerPrice, Pool잔액: r.poolAfter })),
+            매도표: sell.map((r) => ({
+              체결후보유: r.qtyAfter,
+              트리거가: r.triggerPrice,
+              수량: r.quantity,
+              Pool잔액: r.poolAfter,
+            })),
           };
         }),
     );
@@ -273,7 +283,7 @@ export class OwnerToolsMcpService {
       {
         title: 'VR 설정 수정',
         description:
-          'VR(TQQQ 밸류 리밸런싱) 설정을 수정합니다: symbol(종목)/gFactor(G, 기울기)/bandPct(밴드 %)/depositAmount(사이클당 적립금 $)/poolLimitPct(Pool 사용 한도 %)/cardOrder·hiddenCards(Overview 화면 카드 표시 설정). ' +
+          'VR(TQQQ 밸류 리밸런싱) 설정을 수정합니다: symbol(종목)/gFactor(G, 기울기)/bandPct(밴드 %)/depositAmount(사이클당 적립금 $)/poolLimitPct(Pool 사용 한도 %)/ladderSteps(예약 계단 칸 수 1~10)/ladderStepPct(목표 칸 간격 %, 칸당 수량 = max(1, round(보유 × 이 값%)))/cardOrder·hiddenCards(Overview 화면 카드 표시 설정). ' +
           '⚠️ 중요: depositAmount 등을 바꿔도 이미 진행 중인(열려있는) 사이클에는 소급 반영되지 않습니다 — 사이클 시작 시점에 스냅샷된 값을 계속 쓰고, 변경한 값은 다음 vr_rollover(V 갱신) 때부터만 적용됩니다. 이건 실계좌 라이브 자동매매 시스템의 설정이므로, 사용자가 명확히 요청한 값만 반영하고 임의로 바꾸지 마세요.',
         inputSchema: {
           symbol: z.string().optional().describe('종목 코드'),
@@ -284,6 +294,13 @@ export class OwnerToolsMcpService {
             .optional()
             .describe('사이클당 적립금 ($) — 다음 V 갱신부터 적용, 현재 열린 사이클엔 영향 없음'),
           poolLimitPct: z.number().optional().describe('Pool 사용 한도 (%)'),
+          ladderSteps: z.number().int().min(1).max(10).optional().describe('예약 계단 칸 수 (매수·매도 각각, 기본 3)'),
+          ladderStepPct: z
+            .number()
+            .min(0.1)
+            .max(5)
+            .optional()
+            .describe('예약 계단 목표 칸 간격 % (기본 1) — 다음 엔진 틱부터 적용'),
           cardOrder: z.array(z.string()).optional().describe('Overview 화면 통계 카드 표시 순서 (카드 id 배열)'),
           hiddenCards: z.array(z.string()).optional().describe('Overview 화면에서 숨길 카드 id 목록'),
         },

@@ -7,7 +7,16 @@ import { VrService } from '../vr.service';
 import { VrEvent } from '../entities/vr-event.entity';
 import { VrPendingOrder } from '../entities/vr-pending-order.entity';
 import { VrFillKind } from '../entities';
-import { decide, activeSession, tradingWindowOpen, planLadder, missingRungs, marketableQty } from '../core';
+import {
+  decide,
+  activeSession,
+  tradingWindowOpen,
+  planLadder,
+  missingRungs,
+  marketableQty,
+  ladderStepsFor,
+  lotSizeFor,
+} from '../core';
 import type { OpenOrderLite, LadderRung } from '../core';
 import type { UsMarketCalendar, MarketSession } from '../core';
 
@@ -39,8 +48,8 @@ function kstHHmm(d: Date = new Date()): string {
 /**
  * VR(TQQQ 밸류 리밸런싱) 엔진 — 5분 틱마다 ①회수(체결 반영) ②예약주문 계단 보충 ③안전장치 순서로 돈다.
  *
- * ② 예약주문 계단: 트레이딩 데이(KST 09:00~다음날 08:50) 동안 매수·매도 각 VR_LADDER_STEPS(기본 3)단계를
- *    "1주씩 지정가 DAY"로 걸어두고, 체결돼서 부족해진 단계만 다음 틱에 채운다 (core/ladder-plan.ts).
+ * ② 예약주문 계단: 트레이딩 데이(KST 09:00~다음날 08:50) 동안 매수·매도 각 ladder_steps(설정, 기본 3)단계를
+ *    "칸당 lot주씩 지정가 DAY"로 걸어두고(lot = max(1, round(보유 × ladder_step_pct%))), 체결돼서 부족해진 단계만 다음 틱에 채운다 (core/ladder-plan.ts).
  *    → 5분 사이의 급등락도 지정가가 잡고, 하루 시작(09:00 첫 틱)에 전날 만료분이 자동으로 다시 걸린다.
  * ③ 안전장치(VR_SAFETYNET=false로 끔): 급락·급등이 계단 범위를 넘어 decide()가 계단 물량보다 더 사거나
  *    팔라고 하면, 모자란 만큼만 기존처럼 시장가(연장시간은 marketable 지정가)로 즉시 주문.
@@ -256,7 +265,8 @@ export class VrEngineService {
 
       // ── ② 예약주문 계단 보충
       if (windowOpen) {
-        const steps = Number(process.env.VR_LADDER_STEPS ?? 3);
+        const steps = ladderStepsFor(settings);
+        const lot = lotSizeFor(state.quantity, settings.ladderStepPct);
         const plan = planLadder({
           quantity: state.quantity,
           minBand: state.minBand,
@@ -265,14 +275,15 @@ export class VrEngineService {
           cyclePoolStart: state.cycle.poolStart,
           poolLimitPct: settings.poolLimitPct,
           steps,
+          lot,
         });
         const missing: LadderRung[] = [...missingRungs(plan.buys, open), ...missingRungs(plan.sells, open)];
         const fmt = (rs: LadderRung[]) => rs.map((r) => `$${r.price.toFixed(2)}`).join(' / ') || '없음';
-        log(`계단 계획(${steps}단계): 매수 ${fmt(plan.buys)} | 매도 ${fmt(plan.sells)}`);
+        log(`계단 계획(${steps}단계, 칸당 ${lot}주): 매수 ${fmt(plan.buys)} | 매도 ${fmt(plan.sells)}`);
 
         if (missing.length > 0) {
           const desc = missing
-            .map((r) => `${r.side === 'BUY' ? '매수' : '매도'} 1주 @ $${r.price.toFixed(2)}`)
+            .map((r) => `${r.side === 'BUY' ? '매수' : '매도'} ${r.quantity}주 @ $${r.price.toFixed(2)}`)
             .join(', ');
           if (!opts.live) {
             await this.event('info', `[dry] 계단 신규 ${missing.length}건 예정: ${desc}`, runId);
@@ -281,21 +292,28 @@ export class VrEngineService {
             let bp = Number(await this.toss.getBuyingPower('USD'));
             for (const rung of missing) {
               try {
-                if (rung.side === 'BUY' && bp < rung.price) {
-                  await this.event('warn', `계단 매수 $${rung.price} 스킵 — 매수가능금액 $${bp} 부족`, runId);
+                const cost = rung.price * rung.quantity;
+                if (rung.side === 'BUY' && bp < cost) {
+                  await this.event(
+                    'warn',
+                    `계단 매수 ${rung.quantity}주 @ $${rung.price} 스킵 — 매수가능금액 $${bp} 부족`,
+                    runId,
+                  );
                   continue;
                 }
                 const cid = `vr-l-${kstDate()}-${kstHHmm()}-${rung.side === 'BUY' ? 'b' : 's'}${rung.prevQty}`;
                 const limit = rung.price.toFixed(2);
                 const placed =
                   rung.side === 'BUY'
-                    ? await this.toss.buyByLimit(SYMBOL, '1', limit, cid)
-                    : await this.toss.sellByLimit(SYMBOL, '1', limit, cid);
-                await this.recordPending(placed, cid, rung.side, 1, cycleNo);
-                placedNow.push({ side: rung.side, price: rung.price, quantity: 1 });
-                if (rung.side === 'BUY') bp -= rung.price;
+                    ? await this.toss.buyByLimit(SYMBOL, String(rung.quantity), limit, cid)
+                    : await this.toss.sellByLimit(SYMBOL, String(rung.quantity), limit, cid);
+                await this.recordPending(placed, cid, rung.side, rung.quantity, cycleNo);
+                placedNow.push({ side: rung.side, price: rung.price, quantity: rung.quantity });
+                if (rung.side === 'BUY') bp -= cost;
                 acted = true;
-                log(`계단 주문 접수: ${rung.side === 'BUY' ? '매수' : '매도'} 1주 @ $${limit} — ${placed.orderId}`);
+                log(
+                  `계단 주문 접수: ${rung.side === 'BUY' ? '매수' : '매도'} ${rung.quantity}주 @ $${limit} — ${placed.orderId}`,
+                );
                 await sleep(300);
               } catch (e) {
                 await this.event(

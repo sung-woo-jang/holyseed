@@ -25,6 +25,14 @@ export class VrSetting extends BaseEntity {
   @Column({ name: 'pool_limit_pct', type: 'decimal', precision: 5, scale: 2, default: 75, transformer: numeric })
   poolLimitPct: number;
 
+  @ApiProperty({ description: '예약 계단 칸 수 (매수·매도 각각)', example: 3 })
+  @Column({ name: 'ladder_steps', type: 'int', default: 3 })
+  ladderSteps: number;
+
+  @ApiProperty({ description: '예약 계단 목표 칸 간격 (%) — 칸당 수량 = max(1, round(보유 × 이 값%))', example: 1 })
+  @Column({ name: 'ladder_step_pct', type: 'decimal', precision: 5, scale: 2, default: 1, transformer: numeric })
+  ladderStepPct: number;
+
   @ApiProperty({ description: 'Overview 페이지 통계 카드 표시 순서 (카드 id 배열)', required: false, nullable: true })
   @Column({ name: 'card_order', type: 'jsonb', nullable: true })
   cardOrder: string[] | null;

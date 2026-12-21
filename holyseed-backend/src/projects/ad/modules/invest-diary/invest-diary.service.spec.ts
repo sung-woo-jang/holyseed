@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { holdingSnapshot, InvestDiaryService, summarizeDay, toCandleRows } from './invest-diary.service';
+import { holdingSnapshot, InvestDiaryService, normalizeKeywords, summarizeDay, toCandleRows } from './invest-diary.service';
 
 const candle = (date: string, close: number, volume = '1000') => ({
   timestamp: `${date}T13:00:00.000+09:00`,
@@ -72,6 +72,31 @@ describe('summarizeDay', () => {
     expect(summarizeDay('d', [], { content: '메모', photos: [] } as any).hasEntry).toBe(true);
     expect(summarizeDay('d', [], { content: null, photos: ['u'] } as any).hasEntry).toBe(true);
   });
+
+  it('키워드만 있어도 일기로 치고 응답에 키워드를 싣는다', () => {
+    const s = summarizeDay('d', [], { content: null, photos: [], keywords: ['반도체'] } as any);
+    expect(s.hasEntry).toBe(true);
+    expect(s.keywords).toEqual(['반도체']);
+    expect(summarizeDay('d', [], null).keywords).toEqual([]);
+  });
+});
+
+describe('normalizeKeywords', () => {
+  it('공백·맨 앞 #을 정리하고 빈 값은 버린다', () => {
+    expect(normalizeKeywords(['  반도체 ', '#FOMC', '# 금리  인하', '', '   ', '#'])).toEqual(['반도체', 'FOMC', '금리 인하']);
+  });
+
+  it('대소문자 무시로 중복을 지우고 처음 표기·순서를 남긴다', () => {
+    expect(normalizeKeywords(['TQQQ', '반도체', 'tqqq', ' 반도체'])).toEqual(['TQQQ', '반도체']);
+  });
+
+  it('30자 초과·20개 초과는 400', () => {
+    expect(() => normalizeKeywords(['가'.repeat(31)])).toThrow(BadRequestException);
+    expect(normalizeKeywords(['가'.repeat(30)])).toHaveLength(1);
+    expect(() => normalizeKeywords(Array.from({ length: 21 }, (_, i) => `k${i}`))).toThrow(BadRequestException);
+    // 중복을 지운 뒤 20개 이하면 통과
+    expect(normalizeKeywords([...Array.from({ length: 20 }, (_, i) => `k${i}`), 'K0'])).toHaveLength(20);
+  });
 });
 
 describe('InvestDiaryService.saveEntry', () => {
@@ -99,5 +124,15 @@ describe('InvestDiaryService.saveEntry', () => {
     expect(saved[0]).toMatchObject({ content: '기존', photos: ['a', 'b'] });
     await service.saveEntry({ date: '2026-01-02', content: '  ' });
     expect(saved[1].content).toBeNull();
+  });
+
+  it('keywords: 생략하면 유지, 주면 정리해서 교체, 빈 배열이면 비움', async () => {
+    const { service, saved } = make({ date: '2026-01-02', content: '기존', photos: [], keywords: ['반도체'] });
+    await service.saveEntry({ date: '2026-01-02', content: '새 글' });
+    expect(saved[0].keywords).toEqual(['반도체']);
+    await service.saveEntry({ date: '2026-01-02', keywords: [' #FOMC', 'fomc', '금리'] });
+    expect(saved[1].keywords).toEqual(['FOMC', '금리']);
+    await service.saveEntry({ date: '2026-01-02', keywords: [] });
+    expect(saved[2].keywords).toEqual([]);
   });
 });

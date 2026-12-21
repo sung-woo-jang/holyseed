@@ -45,7 +45,7 @@ export class InvestDiaryToolsMcpService {
       {
         title: '투자일기 기간 목록',
         description:
-          '기간별 일기·시세 요약(최신순). 날짜마다 일기 본문·사진 수, 종목별 종가·등락률(%), 총 평가액($), 일간 손익($·%). from/to 생략 시 최근 limit일(기본 60). 시세만 있고 일기가 없는 날도 포함(hasEntry=false). 미국 휴장일은 행이 없다.',
+          '기간별 일기·시세 요약(최신순). 날짜마다 일기 본문·사진·키워드(keywords), 종목별 종가·등락률(%), 총 평가액($), 일간 손익($·%). from/to 생략 시 최근 limit일(기본 60). 시세만 있고 일기가 없는 날도 포함(hasEntry=false). 미국 휴장일은 행이 없다.',
         inputSchema: {
           from: DATE.optional().describe('시작일 YYYY-MM-DD'),
           to: DATE.optional().describe('종료일 YYYY-MM-DD'),
@@ -60,7 +60,7 @@ export class InvestDiaryToolsMcpService {
       {
         title: '투자일기 날짜 상세',
         description:
-          '하루의 일기(본문·사진 URL) + 보유 종목별 시가·고가·저가·종가·거래량·전일 대비·내 수량·평단·평가액·평가손익(details). 날짜는 미국 거래일 기준.',
+          '하루의 일기(본문·사진 URL·키워드 keywords) + 보유 종목별 시가·고가·저가·종가·거래량·전일 대비·내 수량·평단·평가액·평가손익(details). 날짜는 미국 거래일 기준.',
         inputSchema: { date: DATE.describe('YYYY-MM-DD') },
       },
       (args) => post('/day', args),
@@ -85,13 +85,42 @@ export class InvestDiaryToolsMcpService {
       {
         title: '투자일기 쓰기·수정',
         description:
-          '하루 한 편 일기 저장(없으면 생성, 있으면 수정). content를 생략하면 기존 본문 유지, 빈 문자열이면 본문을 비운다(최대 2000자). 미래 날짜 불가. 사진은 앱에서만 추가하며 이 도구는 건드리지 않는다. 삭제 도구는 없다.',
+          '하루 한 편 일기 저장(없으면 생성, 있으면 수정). content를 생략하면 기존 본문 유지, 빈 문자열이면 본문을 비운다(최대 2000자). keywords도 같은 규칙: 생략하면 기존 키워드 유지, 빈 배열이면 비움, 주면 그 목록으로 전체 교체(앞뒤 공백·맨 앞 # 제거, 대소문자 무시 중복 제거, 최대 20개·각 30자). 키워드를 붙이기 전에 invest_diary_keywords로 기존 표기를 보고 같은 뜻이면 그 표기를 재사용할 것. 미래 날짜 불가. 사진은 앱에서만 추가하며 이 도구는 건드리지 않는다. 삭제 도구는 없다.',
         inputSchema: {
           date: DATE.describe('YYYY-MM-DD'),
           content: z.string().max(2000).optional().describe('일기 본문'),
+          keywords: z.array(z.string().max(30)).max(20).optional().describe('키워드 전체 목록 (생략=유지, []=비움)'),
         },
       },
-      ({ date, content }) => post('/entry', { date, content }),
+      ({ date, content, keywords }) => post('/entry', { date, content, keywords }),
+    );
+
+    registerTool(
+      'invest_diary_search',
+      {
+        title: '투자일기 키워드로 찾기',
+        description:
+          '키워드가 붙은 일기만 최신순으로 가져온다(대소문자 무시). match=any면 하나라도 붙은 일기, all이면 모두 붙은 일기(기본 any). from/to로 기간 제한 가능. 응답은 invest_diary_days와 같은 일 요약(본문·키워드·시세).',
+        inputSchema: {
+          keywords: z.array(z.string().max(30)).min(1).max(10).describe('찾을 키워드 1~10개'),
+          match: z.enum(['any', 'all']).optional().describe('any=하나라도(기본), all=모두'),
+          from: DATE.optional().describe('시작일 YYYY-MM-DD'),
+          to: DATE.optional().describe('종료일 YYYY-MM-DD'),
+          limit: z.number().int().min(1).max(400).optional().describe('최대 개수 (기본 60)'),
+        },
+      },
+      (args) => post('/search', args),
+    );
+
+    registerTool(
+      'invest_diary_keywords',
+      {
+        title: '투자일기 키워드 목록',
+        description:
+          '지금까지 일기에 쓴 키워드와 쓰인 횟수(많은 순), 마지막 사용일. 대소문자만 다른 표기는 한 줄로 묶고 keyword는 가장 최근 표기, variants는 쓰인 표기 전부. 새 키워드를 붙이기 전에 기존 표기를 맞추는 데 쓴다.',
+        inputSchema: {},
+      },
+      () => run(async (api) => this.unwrap(await api.get('/invest-diary/keywords'))),
     );
 
     registerTool(

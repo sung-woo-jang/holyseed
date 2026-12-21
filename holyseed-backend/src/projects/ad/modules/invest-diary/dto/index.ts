@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -63,6 +63,44 @@ export class SaveEntryDto {
   @ArrayMaxSize(5, { message: '사진은 최대 5장입니다.' })
   @IsString({ each: true })
   photos?: string[];
+
+  @ApiPropertyOptional({ description: '키워드 전체 목록 (생략하면 그대로, 빈 배열이면 비움, 최대 20개·각 30자)', example: ['반도체', 'FOMC'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  keywords?: string[];
+}
+
+export class SearchKeywordsDto {
+  @ApiProperty({ description: '찾을 키워드 (1~10개, 대소문자 무시)', example: ['반도체'] })
+  @IsArray()
+  @ArrayMinSize(1, { message: '키워드를 하나 이상 넣어 주세요.' })
+  @ArrayMaxSize(10, { message: '키워드는 한 번에 10개까지 찾을 수 있습니다.' })
+  @IsString({ each: true })
+  keywords: string[];
+
+  @ApiPropertyOptional({ description: 'any = 하나라도 맞으면, all = 모두 맞아야 (기본 any)', enum: ['any', 'all'] })
+  @IsOptional()
+  @IsIn(['any', 'all'])
+  match?: 'any' | 'all';
+
+  @ApiPropertyOptional({ example: '2026-12-01' })
+  @IsOptional()
+  @Matches(DATE_RE, { message: DATE_MSG })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31' })
+  @IsOptional()
+  @Matches(DATE_RE, { message: DATE_MSG })
+  to?: string;
+
+  @ApiPropertyOptional({ description: '최대 개수 (기본 60, 최대 400)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(400)
+  limit?: number;
 }
 
 export class UpdateSettingsDto {

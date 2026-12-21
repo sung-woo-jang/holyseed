@@ -3,7 +3,7 @@ import { BadRequestException, Body, Controller, Get, Post, UploadedFiles, UseInt
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { FilesService } from '@shared/files/files.service';
-import { DateDto, DaysQueryDto, SaveEntryDto, SymbolHistoryDto, UpdateSettingsDto } from './dto';
+import { DateDto, DaysQueryDto, SaveEntryDto, SearchKeywordsDto, SymbolHistoryDto, UpdateSettingsDto } from './dto';
 import { InvestDiaryService } from './invest-diary.service';
 
 const ok = (message: string, data: unknown) => ({
@@ -39,6 +39,18 @@ export class InvestDiaryController {
   @ApiOperation({ summary: '종목별 일별 시세 이력 (오래된 순)' })
   async symbolHistory(@Body() dto: SymbolHistoryDto) {
     return ok('조회 성공', await this.service.getSymbolHistory(dto));
+  }
+
+  @Post('search')
+  @ApiOperation({ summary: '키워드로 일기 찾기 (any/all, 기간 선택, 최신순)' })
+  async search(@Body() dto: SearchKeywordsDto) {
+    return ok('조회 성공', await this.service.searchByKeywords(dto));
+  }
+
+  @Get('keywords')
+  @ApiOperation({ summary: '지금까지 쓴 키워드와 횟수 (많은 순, 대소문자 무시로 묶음)' })
+  async keywords() {
+    return ok('조회 성공', await this.service.listKeywords());
   }
 
   @Post('entry')

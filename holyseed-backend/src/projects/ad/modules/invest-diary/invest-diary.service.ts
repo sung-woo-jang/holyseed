@@ -3,10 +3,33 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { Between, DataSource, FindOptionsWhere, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 import { TossCandle, TossClientService, TossHoldingItem } from '@shared/toss/toss-client.service';
 import { InvestEntry, InvestQuote, InvestSetting } from './entities';
-import { DaysQueryDto, SaveEntryDto, SymbolHistoryDto } from './dto';
+import { DaysQueryDto, SaveEntryDto, SearchKeywordsDto, SymbolHistoryDto } from './dto';
 
 export function kstDate(d: Date = new Date()): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(d);
+}
+
+export const KEYWORD_MAX_LEN = 30;
+export const KEYWORDS_MAX = 20;
+
+/**
+ * 키워드 정리: 앞뒤 공백 제거·안쪽 연속 공백 하나로·맨 앞 # 제거·빈 값 버림,
+ * 대소문자 무시 중복은 처음 나온 표기만 남긴다(순서 유지). 한도를 넘으면 400.
+ */
+export function normalizeKeywords(list: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of list) {
+    const k = raw.replace(/\s+/g, ' ').trim().replace(/^#+\s*/, '');
+    if (!k) continue;
+    if (k.length > KEYWORD_MAX_LEN) throw new BadRequestException(`키워드는 ${KEYWORD_MAX_LEN}자를 넘길 수 없습니다: ${k}`);
+    const key = k.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(k);
+  }
+  if (out.length > KEYWORDS_MAX) throw new BadRequestException(`키워드는 일기 한 편에 ${KEYWORDS_MAX}개까지 붙일 수 있습니다.`);
+  return out;
 }
 
 export interface CandleRow {
@@ -65,10 +88,16 @@ export interface DaySummary {
   hasEntry: boolean;
   content: string | null;
   photos: string[];
+  keywords: string[];
   quotes: { symbol: string; close: number; changeRate: number | null }[];
   totalValue: number | null;
   dailyPnl: number | null;
   dailyPnlRate: number | null;
+}
+
+/** 글·사진·키워드 중 하나라도 있으면 일기로 친다 */
+export function hasEntryContent(entry: Pick<InvestEntry, 'content' | 'photos' | 'keywords'> | null): boolean {
+  return !!entry && (!!entry.content || entry.photos.length > 0 || (entry.keywords?.length ?? 0) > 0);
 }
 
 export function summarizeDay(date: string, quotes: InvestQuote[], entry: InvestEntry | null): DaySummary {
@@ -89,9 +118,10 @@ export function summarizeDay(date: string, quotes: InvestQuote[], entry: InvestE
   const prevValue = withPrev.reduce((s, q) => s + (q.prevClose as number) * (q.quantity as number), 0);
   return {
     date,
-    hasEntry: !!entry && (!!entry.content || entry.photos.length > 0),
+    hasEntry: hasEntryContent(entry),
     content: entry?.content ?? null,
     photos: entry?.photos ?? [],
+    keywords: entry?.keywords ?? [],
     quotes: quotes.map((q) => ({ symbol: q.symbol, close: q.close, changeRate: q.changeRate })),
     totalValue,
     dailyPnl,
@@ -279,8 +309,12 @@ export class InvestDiaryService implements OnModuleInit {
     const dates = [...new Set([...quoteDates.map((r) => r.date), ...entries.map((e) => e.date)])]
       .sort((a, b) => b.localeCompare(a))
       .slice(0, limit);
-    if (dates.length === 0) return [];
+    return this.summarizeDates(dates, entries);
+  }
 
+  /** 최신순 날짜 목록 + 그 날들의 일기 → 시세를 붙인 일 요약 */
+  private async summarizeDates(dates: string[], entries: InvestEntry[]): Promise<DaySummary[]> {
+    if (dates.length === 0) return [];
     const quotes = await this.quoteRepo.find({ where: { date: Between(dates[dates.length - 1], dates[0]) } });
     const entryByDate = new Map(entries.map((e) => [e.date, e]));
     return dates.map((date) =>
@@ -306,12 +340,50 @@ export class InvestDiaryService implements OnModuleInit {
     const entries = rows.length
       ? await this.entryRepo.find({ where: { date: Between(rows[rows.length - 1].date, rows[0].date) } })
       : [];
-    const withEntry = new Set(entries.filter((e) => e.content || e.photos.length).map((e) => e.date));
+    const withEntry = new Set(entries.filter((e) => hasEntryContent(e)).map((e) => e.date));
     return {
       symbol,
       name: rows[0]?.name ?? null,
       rows: rows.reverse().map((r) => ({ ...r, hasEntry: withEntry.has(r.date) })),
     };
+  }
+
+  // ───────── 키워드 ─────────
+
+  /** 키워드가 붙은 일기(최신순). any = 하나라도, all = 모두. 대소문자 무시 */
+  async searchByKeywords(dto: SearchKeywordsDto): Promise<DaySummary[]> {
+    const kw = normalizeKeywords(dto.keywords).map((k) => k.toLowerCase());
+    if (kw.length === 0) throw new BadRequestException('찾을 키워드를 넣어 주세요.');
+    const matched =
+      '(SELECT count(DISTINCT lower(k.v)) FROM jsonb_array_elements_text(e.keywords) AS k(v) WHERE lower(k.v) = ANY(:kw))';
+    const qb = this.entryRepo
+      .createQueryBuilder('e')
+      .where(dto.match === 'all' ? `${matched} = :n` : `${matched} > 0`, { kw, n: kw.length })
+      .orderBy('e.date', 'DESC')
+      .limit(dto.limit ?? 60);
+    if (dto.from) qb.andWhere('e.date >= :from', { from: dto.from });
+    if (dto.to) qb.andWhere('e.date <= :to', { to: dto.to });
+    const entries = await qb.getMany();
+    return this.summarizeDates(
+      entries.map((e) => e.date),
+      entries,
+    );
+  }
+
+  /**
+   * 지금까지 쓴 키워드와 횟수(많은 순). 대소문자만 다른 표기는 한 줄로 묶고,
+   * keyword = 가장 최근에 쓴 표기, variants = 쓰인 표기 전부(들쭉날쭉한지 보려고).
+   */
+  async listKeywords(): Promise<{ keyword: string; count: number; lastUsed: string; variants: string[] }[]> {
+    const rows: { keyword: string; count: number; lastUsed: string; variants: string[] }[] = await this.entryRepo.query(`
+      SELECT (array_agg(k.v ORDER BY e.date DESC))[1] AS keyword,
+             count(*)::int AS count,
+             max(e.date)::text AS "lastUsed",
+             array_agg(DISTINCT k.v) AS variants
+        FROM ad.invest_entries e, jsonb_array_elements_text(e.keywords) AS k(v)
+       GROUP BY lower(k.v)
+       ORDER BY count DESC, "lastUsed" DESC, keyword ASC`);
+    return rows;
   }
 
   // ───────── 일기 ─────────
@@ -320,9 +392,10 @@ export class InvestDiaryService implements OnModuleInit {
     if (dto.date > kstDate()) throw new BadRequestException('미래 날짜의 일기는 쓸 수 없습니다.');
     const row =
       (await this.entryRepo.findOne({ where: { date: dto.date } })) ??
-      this.entryRepo.create({ date: dto.date, content: null, photos: [] });
+      this.entryRepo.create({ date: dto.date, content: null, photos: [], keywords: [] });
     if (dto.content !== undefined) row.content = dto.content.trim() === '' ? null : dto.content;
     if (dto.photos !== undefined) row.photos = dto.photos;
+    if (dto.keywords !== undefined) row.keywords = normalizeKeywords(dto.keywords);
     try {
       return await this.entryRepo.save(row);
     } catch (e) {
@@ -330,6 +403,7 @@ export class InvestDiaryService implements OnModuleInit {
       const existing = await this.entryRepo.findOneOrFail({ where: { date: dto.date } });
       if (dto.content !== undefined) existing.content = row.content;
       if (dto.photos !== undefined) existing.photos = row.photos;
+      if (dto.keywords !== undefined) existing.keywords = row.keywords;
       return this.entryRepo.save(existing);
     }
   }

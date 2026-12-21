@@ -1,4 +1,16 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -64,7 +76,10 @@ export class SaveEntryDto {
   @IsString({ each: true })
   photos?: string[];
 
-  @ApiPropertyOptional({ description: '키워드 전체 목록 (생략하면 그대로, 빈 배열이면 비움, 최대 20개·각 30자)', example: ['반도체', 'FOMC'] })
+  @ApiPropertyOptional({
+    description: '키워드 전체 목록 (생략하면 그대로, 빈 배열이면 비움, 최대 20개·각 30자)',
+    example: ['반도체', 'FOMC'],
+  })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })

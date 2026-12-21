@@ -11,6 +11,7 @@ export interface DaySummaryDto {
   hasEntry: boolean;
   content: string | null;
   photos: string[];
+  keywords: string[];
   quotes: DayQuoteBrief[];
   /** 보유 종목 평가액 합($) — 보유 정보 없는 백필 행뿐이면 null */
   totalValue: number | null;
@@ -41,6 +42,7 @@ export interface InvestEntryDto {
   date: string;
   content: string | null;
   photos: string[];
+  keywords: string[];
 }
 
 export interface DayDetailDto extends DaySummaryDto {
@@ -63,6 +65,15 @@ export interface InvestSettingsDto {
   quoteCount: number;
 }
 
+export interface KeywordCountDto {
+  /** 가장 최근에 쓴 표기 */
+  keyword: string;
+  count: number;
+  lastUsed: string;
+  /** 대소문자만 다른 표기까지 쓰인 표기 전부 */
+  variants: string[];
+}
+
 export interface CollectResultDto {
   symbols: string[];
   saved: number;
@@ -76,7 +87,10 @@ export const investDiaryApi = {
   day: (date: string) => api.post<DayDetailDto>('/invest-diary/day', { date }).then((r) => r.data),
   symbolHistory: (symbol: string, days = 30) =>
     api.post<SymbolHistoryDto>('/invest-diary/symbol-history', { symbol, days }).then((r) => r.data),
-  saveEntry: (dto: { date: string; content?: string; photos?: string[] }) =>
+  search: (dto: { keywords: string[]; match?: 'any' | 'all'; from?: string; to?: string; limit?: number }) =>
+    api.post<DaySummaryDto[]>('/invest-diary/search', dto).then((r) => r.data),
+  keywords: () => api.get<KeywordCountDto[]>('/invest-diary/keywords').then((r) => r.data),
+  saveEntry: (dto: { date: string; content?: string; photos?: string[]; keywords?: string[] }) =>
     api.post<InvestEntryDto>('/invest-diary/entry', dto).then((r) => r.data),
   removeEntry: (date: string) => api.post('/invest-diary/entry/delete', { date }).then((r) => r.data),
   collect: () => api.post<CollectResultDto>('/invest-diary/collect', {}, { timeout: 60000 }).then((r) => r.data),

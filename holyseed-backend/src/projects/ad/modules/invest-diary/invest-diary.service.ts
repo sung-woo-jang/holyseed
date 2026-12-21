@@ -20,15 +20,20 @@ export function normalizeKeywords(list: string[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of list) {
-    const k = raw.replace(/\s+/g, ' ').trim().replace(/^#+\s*/, '');
+    const k = raw
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^#+\s*/, '');
     if (!k) continue;
-    if (k.length > KEYWORD_MAX_LEN) throw new BadRequestException(`키워드는 ${KEYWORD_MAX_LEN}자를 넘길 수 없습니다: ${k}`);
+    if (k.length > KEYWORD_MAX_LEN)
+      throw new BadRequestException(`키워드는 ${KEYWORD_MAX_LEN}자를 넘길 수 없습니다: ${k}`);
     const key = k.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(k);
   }
-  if (out.length > KEYWORDS_MAX) throw new BadRequestException(`키워드는 일기 한 편에 ${KEYWORDS_MAX}개까지 붙일 수 있습니다.`);
+  if (out.length > KEYWORDS_MAX)
+    throw new BadRequestException(`키워드는 일기 한 편에 ${KEYWORDS_MAX}개까지 붙일 수 있습니다.`);
   return out;
 }
 
@@ -375,7 +380,8 @@ export class InvestDiaryService implements OnModuleInit {
    * keyword = 가장 최근에 쓴 표기, variants = 쓰인 표기 전부(들쭉날쭉한지 보려고).
    */
   async listKeywords(): Promise<{ keyword: string; count: number; lastUsed: string; variants: string[] }[]> {
-    const rows: { keyword: string; count: number; lastUsed: string; variants: string[] }[] = await this.entryRepo.query(`
+    const rows: { keyword: string; count: number; lastUsed: string; variants: string[] }[] = await this.entryRepo
+      .query(`
       SELECT (array_agg(k.v ORDER BY e.date DESC))[1] AS keyword,
              count(*)::int AS count,
              max(e.date)::text AS "lastUsed",

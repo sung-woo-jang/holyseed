@@ -1,5 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
-import { holdingSnapshot, InvestDiaryService, normalizeKeywords, summarizeDay, toCandleRows } from './invest-diary.service';
+import {
+  holdingSnapshot,
+  InvestDiaryService,
+  normalizeKeywords,
+  summarizeDay,
+  toCandleRows,
+} from './invest-diary.service';
 
 const candle = (date: string, close: number, volume = '1000') => ({
   timestamp: `${date}T13:00:00.000+09:00`,
@@ -83,7 +89,11 @@ describe('summarizeDay', () => {
 
 describe('normalizeKeywords', () => {
   it('공백·맨 앞 #을 정리하고 빈 값은 버린다', () => {
-    expect(normalizeKeywords(['  반도체 ', '#FOMC', '# 금리  인하', '', '   ', '#'])).toEqual(['반도체', 'FOMC', '금리 인하']);
+    expect(normalizeKeywords(['  반도체 ', '#FOMC', '# 금리  인하', '', '   ', '#'])).toEqual([
+      '반도체',
+      'FOMC',
+      '금리 인하',
+    ]);
   });
 
   it('대소문자 무시로 중복을 지우고 처음 표기·순서를 남긴다', () => {

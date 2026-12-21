@@ -15,6 +15,7 @@ import { signedPct } from '../../lib/live-format';
 import { shiftDay, todayLocal } from '../../lib/date';
 import { useTheme } from '../../lib/theme';
 import EntrySheet from './EntrySheet';
+import { KeywordChip } from './DayCard';
 
 type Nav = NativeStackNavigationProp<InvestDiaryStackParamList, 'DayDetail'>;
 
@@ -123,6 +124,13 @@ export default function DayDetailScreen() {
           </View>
           {d.hasEntry ? (
             <>
+              {(d.keywords ?? []).length > 0 && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {d.keywords.map((k) => (
+                    <KeywordChip key={k} label={k} onPress={() => navigation.navigate('KeywordEntries', { keyword: k })} />
+                  ))}
+                </View>
+              )}
               {!!d.content && <Text style={{ color: theme.text, fontSize: 14.5, lineHeight: 22 }}>{d.content}</Text>}
               {d.photos.length > 0 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>

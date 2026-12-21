@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,9 +7,10 @@ import { useQuery } from '@tanstack/react-query';
 import EmptyState from '../../components/common/EmptyState';
 import QueryError from '../../components/common/QueryError';
 import Loader from '../../components/ui/Loader';
-import { investDiaryApi, type DaySummaryDto } from '../../api/invest-diary';
+import { investDiaryApi } from '../../api/invest-diary';
+import DayCard from './DayCard';
 import type { InvestDiaryStackParamList } from '../../navigation/InvestDiaryStack';
-import { changeColor, dayLabel, firstLine, monthCells, signedUsd, usd } from '../../lib/invest-diary';
+import { changeColor, monthCells, signedUsd, usd } from '../../lib/invest-diary';
 import { signedPct } from '../../lib/live-format';
 import { todayLocal } from '../../lib/date';
 import { useTheme } from '../../lib/theme';
@@ -17,55 +18,6 @@ import { useTheme } from '../../lib/theme';
 type Nav = NativeStackNavigationProp<InvestDiaryStackParamList, 'DiaryHome'>;
 type Mode = 'timeline' | 'calendar';
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-
-function SymbolChip({ symbol, rate }: { symbol: string; rate: number | null }) {
-  const theme = useTheme();
-  const color = changeColor(rate, theme.textMuted);
-  return (
-    <View style={[styles.chip, { backgroundColor: color + '1A' }]}>
-      <Text style={{ color, fontSize: 11.5, fontWeight: '700' }}>
-        {symbol} {signedPct(rate)}
-      </Text>
-    </View>
-  );
-}
-
-function DayCard({ day, onPress, onWrite }: { day: DaySummaryDto; onPress: () => void; onWrite: () => void }) {
-  const theme = useTheme();
-  const line = firstLine(day.content);
-  return (
-    <Pressable onPress={onPress} style={[styles.card, { backgroundColor: theme.card, opacity: day.hasEntry ? 1 : 0.8 }]}>
-      <View style={styles.cardTop}>
-        <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800' }}>{dayLabel(day.date)}</Text>
-        {day.dailyPnl !== null && (
-          <Text style={{ color: changeColor(day.dailyPnl, theme.textMuted), fontSize: 12.5, fontWeight: '700' }}>
-            {signedUsd(day.dailyPnl)} ({signedPct(day.dailyPnlRate)})
-          </Text>
-        )}
-      </View>
-      {day.hasEntry ? (
-        <View style={styles.entryRow}>
-          <Text style={[styles.entryText, { color: theme.text }]} numberOfLines={3}>
-            {line ?? '(사진만 있는 일기)'}
-          </Text>
-          {day.photos[0] && <Image source={{ uri: day.photos[0] }} style={styles.thumb} />}
-        </View>
-      ) : (
-        <View style={styles.entryRow}>
-          <Text style={{ color: theme.textMuted, fontSize: 12.5, flex: 1 }}>일기 없음 · 시세만 기록됨</Text>
-          <Pressable onPress={onWrite} hitSlop={6} style={[styles.writeBtn, { backgroundColor: theme.brand }]}>
-            <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>일기 쓰기</Text>
-          </Pressable>
-        </View>
-      )}
-      <View style={styles.chips}>
-        {day.quotes.map((q) => (
-          <SymbolChip key={q.symbol} symbol={q.symbol} rate={q.changeRate} />
-        ))}
-      </View>
-    </Pressable>
-  );
-}
 
 function Calendar({ onPickDate }: { onPickDate: (date: string) => void }) {
   const theme = useTheme();
@@ -170,9 +122,14 @@ export default function InvestDiaryHomeScreen() {
             </Pressable>
           ))}
         </View>
-        <Pressable onPress={() => navigation.navigate('DiarySettings')} style={[styles.settingsBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
-          <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>설정</Text>
-        </Pressable>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable onPress={() => navigation.navigate('Keywords')} style={[styles.settingsBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>키워드</Text>
+          </Pressable>
+          <Pressable onPress={() => navigation.navigate('DiarySettings')} style={[styles.settingsBtn, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>설정</Text>
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView
@@ -196,7 +153,13 @@ export default function InvestDiaryHomeScreen() {
               <EmptyState title="아직 기록이 없어요" desc="매일 오전 7시에 보유 종목 시세가 저장돼요. 설정에서 지금 수집하거나 과거 시세를 채울 수 있어요." />
             ) : (
               days.data.map((d) => (
-                <DayCard key={d.date} day={d} onPress={() => open(d.date)} onWrite={() => open(d.date, true)} />
+                <DayCard
+                  key={d.date}
+                  day={d}
+                  onPress={() => open(d.date)}
+                  onWrite={() => open(d.date, true)}
+                  onKeyword={(keyword) => navigation.navigate('KeywordEntries', { keyword })}
+                />
               ))
             )}
           </>
@@ -213,13 +176,6 @@ const styles = StyleSheet.create({
   segItem: { paddingVertical: 7, paddingHorizontal: 18, borderRadius: 9 },
   settingsBtn: { paddingVertical: 8, paddingHorizontal: 18, borderRadius: 17, borderWidth: 1 },
   card: { borderRadius: 18, padding: 16, gap: 8 },
-  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  entryRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  entryText: { flex: 1, fontSize: 13.5, lineHeight: 19 },
-  thumb: { width: 56, height: 56, borderRadius: 10 },
-  writeBtn: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 14 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: { paddingVertical: 4, paddingHorizontal: 9, borderRadius: 12 },
   calCard: { borderRadius: 18, padding: 14 },
   calNav: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   weekRow: { flexDirection: 'row' },

@@ -11,7 +11,22 @@ export interface EngineStateDto {
   cycleDone: boolean;
   /** 일시정지 — 체결 회수만 하고 새 주문 없음 */
   paused?: boolean;
+  mode?: 'normal' | 'reverse';
+  /** 모드 전환 확인 대기 — 값이 있으면 엔진이 새 주문을 내지 않음 */
+  modePrompt?: 'enter-reverse' | 'exit-reverse' | null;
   updatedAt: string;
+}
+
+/** 엔진이 접수하고 아직 회수하지 않은 주문 */
+export interface PendingOrderDto {
+  id: number;
+  orderId: string;
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  kind: string;
+  tAfter: string;
+  status: string;
+  placedAt: string;
 }
 
 export interface TradeDto {
@@ -77,6 +92,7 @@ export interface StatusDto {
   state: EngineStateDto | null;
   cycles: CycleDto[];
   events: EventDto[];
+  pendingOrders?: PendingOrderDto[];
   engine: EngineDto;
   calendar: {
     previousBusinessDay: MarketDayDto;

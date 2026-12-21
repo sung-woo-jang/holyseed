@@ -5,6 +5,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Loader from '../../components/ui/Loader';
 import { laofusRestApi, type EventDto } from '../../api/laofus';
 import { computeIndicators, computeBuyLocLegs, computeSellLocLegs, SPLITS, type ImuState } from '../../lib/laofus-core';
+import { forecastSource, simulateClose } from '../../lib/laofus-forecast';
 import { useTheme } from '../../lib/theme';
 import { useLiveInterval, useNowTick } from '../../lib/use-live-interval';
 import { freshnessTag, signedPct } from '../../lib/live-format';
@@ -108,6 +109,15 @@ export default function LaofusHomeScreen({ navigation }: Props) {
     if (!st) return null;
     return { cycle: st.cycleNo, T: n(st.t), quantity: n(st.quantity), avgPrice: n(st.avgPrice), cash: n(st.cash), principal: n(st.principal) };
   }, [status]);
+
+  /** 오늘 걸릴 주문 카드 한 줄 요약 — 현재가로 마감하면 체결되는 수량 */
+  const forecastLine: string | null = useMemo(() => {
+    if (!status || !s || !soxl || soxl.price === null) return null;
+    const src = forecastSource(status, soxl, s, liveQ.data?.partial ?? false);
+    if (src.status === 'none') return src.reason;
+    const r = simulateClose(s, src.orders, soxl.price);
+    return `지금 ${usd(soxl.price)}로 마감하면 매수 ${r.buyQty > 0 ? `${r.buyQty}주` : '없음'} · 매도 ${r.sellQty > 0 ? `${r.sellQty}주` : '없음'}`;
+  }, [status, s, soxl, liveQ.data?.partial]);
 
   const latestError: EventDto | null = useMemo(() => {
     if (!status) return null;
@@ -237,7 +247,13 @@ export default function LaofusHomeScreen({ navigation }: Props) {
           </Pressable>
 
           <View style={[styles.sectionCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>오늘 걸릴 주문</Text>
+            <Pressable onPress={() => navigation.navigate('LaofusForecast')} hitSlop={8}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={[styles.sectionTitle, { color: theme.text }]}>오늘 걸릴 주문</Text>
+                <Text style={{ color: theme.brand, fontSize: 13, fontWeight: '700' }}>예상 체결 ›</Text>
+              </View>
+              {forecastLine && <Text style={{ color: theme.brand, fontSize: 12.5, marginBottom: 6 }}>{forecastLine}</Text>}
+            </Pressable>
             <Text style={{ color: theme.textMuted, fontSize: 11.5, marginBottom: 10 }}>
               engine_state로 미리 계산되는 온주 LOC — 현재가와 무관, 장마감 종가로 자동 판정
             </Text>

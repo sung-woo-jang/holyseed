@@ -35,6 +35,8 @@ interface ActionDef {
 }
 
 const ACTIONS: ActionDef[] = [
+  { action: 'mode-confirm', title: '모드 전환 확인', desc: '엔진이 기다리는 모드 전환을 확인해요', allowed: ['running', 'paused'] },
+  { action: 'reopen-cycle', title: '사이클 이어가기', desc: '끝낸 사이클을 그 상태 그대로 잔금만 다시 넣어 이어가요', allowed: ['waiting'] },
   { action: 'start-cycle', title: '새 사이클 시작', desc: '원금 입력 → 계좌 점검 → 시작', allowed: ['waiting'] },
   { action: 'pause', title: '일시정지', desc: '체결 회수만 하고 새 주문은 내지 않아요', allowed: ['running'] },
   { action: 'resume', title: '재개', desc: '점검 후 다음 실행부터 다시 주문해요', allowed: ['paused'] },
@@ -79,7 +81,10 @@ export default function LaofusOpsScreen() {
   const o = q.data;
   const st = o.state;
   // 지금 상태에서 가장 먼저 할 작업 하나만 파란 버튼으로 강조
-  const primaryAction = ACTIONS.find((x) => x.allowed.includes(o.phase))?.action;
+  const isEnabled = (a: ActionDef) =>
+    a.allowed.includes(o.phase) && (a.action !== 'mode-confirm' || !!st.modePrompt);
+  const primaryAction = ACTIONS.find(isEnabled)?.action;
+  const actions = ACTIONS.filter((a) => a.action !== 'mode-confirm' || !!st.modePrompt);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -103,6 +108,16 @@ export default function LaofusOpsScreen() {
             <Stat label="잔금" value={usd(st.cash, 0)} />
             <Stat label="보유" value={`${Number(st.quantity.toFixed(6))}주`} />
           </View>
+          <Text style={{ color: st.mode === 'reverse' ? theme.danger : theme.textMuted, fontSize: 12, marginTop: 8 }}>
+            {st.mode === 'reverse'
+              ? `리버스모드 · ${st.reverseFirstSold ? `종가 ${usd(st.reverseExitPrice)} 넘으면 복귀` : '다음 실행에 첫매도(보유÷10)'}`
+              : '일반모드'}
+          </Text>
+          {st.modePrompt && (
+            <Text style={{ color: theme.danger, fontSize: 12.5, fontWeight: '700', marginTop: 4 }}>
+              {st.modePrompt === 'enter-reverse' ? '소진 — 리버스모드 전환 확인 대기(주문 멈춤)' : '복귀 조건 충족 — 일반모드 복귀 확인 대기(주문 멈춤)'}
+            </Text>
+          )}
           {o.pendingCount > 0 && (
             <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 8 }}>체결 대기 주문 {o.pendingCount}건</Text>
           )}
@@ -113,8 +128,8 @@ export default function LaofusOpsScreen() {
 
         <Text style={[styles.section, { color: theme.text }]}>할 수 있는 작업</Text>
         <View style={{ gap: 8 }}>
-          {ACTIONS.map((a) => {
-            const enabled = a.allowed.includes(o.phase);
+          {actions.map((a) => {
+            const enabled = isEnabled(a);
             const primary = enabled && a.action === primaryAction;
             return (
               <Pressable
@@ -205,20 +220,24 @@ function OpsSheet({
 }) {
   const theme = useTheme();
   const isStart = def.action === 'start-cycle';
+  const isReopen = def.action === 'reopen-cycle';
+  const hasAmount = isStart || isReopen;
   const [principalText, setPrincipalText] = useState(
     isStart ? String(overview.lastCycle?.principal ?? overview.state.principal ?? '') : '',
   );
   const [principal, setPrincipal] = useState<number | undefined>(isStart ? Number(principalText) || undefined : undefined);
+  // 이어가기는 처음엔 비워 서버가 종료 때 잔금을 기본값으로 채우게 한다
+  const [seeded, setSeeded] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [result, setResult] = useState<{ message: string; lines?: string[] } | null>(null);
   const [error, setError] = useState('');
 
   // 원금 입력은 잠깐 멈추면 다시 점검
   useEffect(() => {
-    if (!isStart) return;
+    if (!hasAmount) return;
     const t = setTimeout(() => setPrincipal(Number(principalText.replace(/,/g, '')) || undefined), 600);
     return () => clearTimeout(t);
-  }, [principalText, isStart]);
+  }, [principalText, hasAmount]);
 
   const pq = useQuery({
     queryKey: ['laofus-ops-preview', def.action, principal],
@@ -245,6 +264,12 @@ function OpsSheet({
   });
 
   const p = pq.data;
+  useEffect(() => {
+    if (!isReopen || seeded || !p) return;
+    const v = num(p.preview.amount);
+    if (v !== null) setPrincipalText(String(v));
+    setSeeded(true);
+  }, [isReopen, seeded, p]);
   const canRun = !!p?.canRun && !pq.isFetching;
 
   const cta = result ? (
@@ -267,16 +292,21 @@ function OpsSheet({
         </View>
       ) : (
         <View style={{ gap: 14 }}>
-          {isStart && (
+          {hasAmount && (
             <View style={{ gap: 6 }}>
               <TextField
-                label="원금 (USD)"
+                label={isReopen ? '다시 넣을 잔금 (USD)' : '원금 (USD)'}
                 variant="box"
                 keyboardType="numeric"
                 value={principalText}
                 onChangeText={setPrincipalText}
               />
-              {p && (
+              {p && isReopen && (
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>
+                  종료 때 잔금 {usd(num(p.preview.endCash))} · 예수금 한도 {usd(num(p.preview.maxAmount), 0)}
+                </Text>
+              )}
+              {p && isStart && (
                 <Text style={{ color: theme.textMuted, fontSize: 12 }}>
                   최소 {usd(num(p.preview.minPrincipal), 0)} (현재가 {usd(num(p.preview.price))}×48) · 예수금 한도 {usd(num(p.preview.maxPrincipal), 0)}
                 </Text>
@@ -317,7 +347,7 @@ function OpsSheet({
     </SheetModal>
     <ConfirmDialog
       visible={confirm}
-      title={confirmTitle(def.action)}
+      title={confirmTitle(def.action, p)}
       description={confirmDesc(def.action, p)}
       confirmText={def.action === 'run' ? '주문 내기' : ctaLabel(def.action, p)}
       danger={def.action === 'run' || def.action === 'end-cycle'}
@@ -374,6 +404,35 @@ function PreviewBody({ def, p }: { def: ActionDef; p: OpsPreviewDto }) {
           )}
         </View>
       </>
+    );
+  }
+
+  if (def.action === 'reopen-cycle') {
+    return (
+      <View style={[styles.box, { backgroundColor: p.canRun ? theme.brandSoft : theme.danger + '15' }]}>
+        <Text style={[styles.boxTitle, { color: p.canRun ? theme.brand : theme.danger }]}>{p.canRun ? '이어가면' : '이어갈 수 없어요'}</Text>
+        <Text style={[styles.boxText, { color: theme.text }]}>
+          {`${v.cycleNo}차 · T ${num(v.t)} · ${num(v.quantity)}주 @ ${usd(num(v.avgPrice))} 그대로\n잔금 $0 → ${usd(num(v.amount))} · 원금 ${usd(num(v.principalBefore))} → ${usd(num(v.principalAfter))}\n${
+            v.exhausted
+              ? '이미 소진(T>19) — 다음 실행에서 리버스모드 전환 확인을 물어요'
+              : `1회매수금 ${usd(num(v.nextBuyAmount))} (잔금÷(20−T)) · T가 19를 넘으면 리버스모드 확인을 물어요`
+          }`}
+        </Text>
+      </View>
+    );
+  }
+
+  if (def.action === 'mode-confirm') {
+    const enter = v.prompt === 'enter-reverse';
+    return (
+      <View style={box}>
+        <Text style={[styles.boxTitle, { color: theme.text }]}>{enter ? '리버스모드로 전환하면' : '일반모드로 돌아가면'}</Text>
+        <Text style={[styles.boxText, { color: theme.text }]}>
+          {enter
+            ? `· 다음 실행: 보유 ${num(v.quantity)}주 중 ${num(v.firstSellQty)}주를 낮은 LOC로 매도(첫매도, 매수 없음)\n· 이후 매일: 별지점(직전 5일 종가 평균, 지금 ${usd(num(v.star))}) LOC로 보유÷10 매도 + 잔금÷4 쿼터매수\n· T: 매도 ×0.9, 매수 +(20−T)×0.25\n· 종가가 ${usd(num(v.exitPrice))}(평단×0.8)를 넘으면 복귀 확인을 물어요`
+            : `· 직전 종가 ${usd(num(v.lastClose))} > 복귀선 ${usd(num(v.exitPrice))}\n· T ${num(v.t)} 그대로, 1회매수금 ${usd(num(v.nextBuyAmount))} (잔금 ${usd(num(v.cash))}÷(20−T))\n· 다음 실행부터 일반모드 주문`}
+        </Text>
+      </View>
     );
   }
 
@@ -452,6 +511,9 @@ function num(v: unknown): number | null {
 function sheetTitle(def: ActionDef, o: OpsOverviewDto): string {
   if (def.action === 'start-cycle') return `새 사이클 시작 · ${Math.max(o.state.cycleNo, o.lastCycle?.cycleNo ?? 0) + 1}차`;
   if (def.action === 'end-cycle') return `사이클 종료 · ${o.state.cycleNo}차`;
+  if (def.action === 'reopen-cycle') return `사이클 이어가기 · ${o.state.cycleNo}차`;
+  if (def.action === 'mode-confirm')
+    return o.state.modePrompt === 'exit-reverse' ? '일반모드 복귀 확인' : '리버스모드 전환 확인';
   if (def.action === 'run') return '지금 실행 · 무한매수 (SOXL)';
   return `${def.title}`;
 }
@@ -462,6 +524,10 @@ function ctaLabel(action: OpsAction, p: OpsPreviewDto | undefined): string {
       return `${p?.preview.cycleNo ?? ''}차 시작`;
     case 'end-cycle':
       return `${p?.preview.cycleNo ?? ''}차 종료`;
+    case 'reopen-cycle':
+      return `${p?.preview.cycleNo ?? ''}차 이어가기`;
+    case 'mode-confirm':
+      return p?.preview.prompt === 'exit-reverse' ? '일반모드로 복귀' : '리버스모드로 전환';
     case 'pause':
       return '일시정지';
     case 'resume':
@@ -471,12 +537,16 @@ function ctaLabel(action: OpsAction, p: OpsPreviewDto | undefined): string {
   }
 }
 
-function confirmTitle(action: OpsAction): string {
+function confirmTitle(action: OpsAction, p?: OpsPreviewDto): string {
   switch (action) {
     case 'start-cycle':
       return '새 사이클을 시작할까요?';
     case 'end-cycle':
       return '사이클을 종료할까요?';
+    case 'reopen-cycle':
+      return '사이클을 이어갈까요?';
+    case 'mode-confirm':
+      return p?.preview.prompt === 'exit-reverse' ? '일반모드로 돌아갈까요?' : '리버스모드로 전환할까요?';
     case 'pause':
       return '일시정지할까요?';
     case 'resume':
@@ -491,6 +561,12 @@ function confirmDesc(action: OpsAction, p: OpsPreviewDto | undefined): string | 
   switch (action) {
     case 'start-cycle':
       return `원금 ${usd(num(v.principal))}으로 ${v.cycleNo}차를 시작해요. 다음 예약 실행부터 실제 매수 주문이 나가요.`;
+    case 'reopen-cycle':
+      return `${v.cycleNo}차 종료 기록을 지우고 잔금 ${usd(num(v.amount))}을 다시 넣어요. 다음 예약 실행부터 실제 주문이 나가요.`;
+    case 'mode-confirm':
+      return v.prompt === 'exit-reverse'
+        ? '다음 예약 실행부터 일반모드 주문을 내요.'
+        : `다음 예약 실행에 ${num(v.firstSellQty)}주 첫매도 주문이 나가요.`;
     case 'end-cycle':
       return `${v.cycleNo}차를 마감하고 라오어 잔금 ${usd(num(v.cash))}을 VR 몫으로 넘겨요. 되돌릴 수 없어요.`;
     case 'pause':

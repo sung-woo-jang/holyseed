@@ -23,14 +23,14 @@ export interface ImuState {
 export interface BuyDecision {
   action: 'BUY';
   amountUsd: number; // orderAmount
-  kind: '전액' | '절반' | '사이클시작' | '분할';
+  kind: '전액' | '절반' | '사이클시작' | '분할' | '리버스매수' | '리버스분할';
   tAfter: number;
 }
 
 export interface SellDecision {
   action: 'SELL';
   quantity: number; // 소수점 6자리
-  kind: '쿼터매도' | '전량매도';
+  kind: '쿼터매도' | '전량매도' | '리버스첫매도' | '리버스매도';
   tAfter: number;
 }
 

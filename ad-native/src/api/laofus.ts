@@ -246,12 +246,20 @@ export interface LedgerSummaryDto {
   counts: { records: number; pending: number; pendingAmt: number; firstDate: string | null; lastDate: string | null; unquoted: number };
 }
 
-export type OpsAction = 'start-cycle' | 'end-cycle' | 'pause' | 'resume' | 'run';
+export type OpsAction = 'start-cycle' | 'reopen-cycle' | 'end-cycle' | 'pause' | 'resume' | 'run' | 'mode-confirm';
 export type OpsPhase = 'running' | 'paused' | 'waiting';
 
 export interface OpsOverviewDto {
   phase: OpsPhase;
-  state: { cycleNo: number; t: number; quantity: number; avgPrice: number; cash: number; principal: number; cycleDone: boolean; paused: boolean };
+  state: { cycleNo: number; t: number; quantity: number; avgPrice: number; cash: number; principal: number; cycleDone: boolean; paused: boolean;
+    /** 매매 모드 — 리버스는 소진(T>19) 후 */
+    mode: 'normal' | 'reverse';
+    /** 모드 전환 확인 대기 — 값이 있으면 엔진이 새 주문을 내지 않음 */
+    modePrompt: 'enter-reverse' | 'exit-reverse' | null;
+    reverseFirstSold: boolean;
+    /** 리버스 복귀선(평단×0.8) — 종가가 이보다 크면 일반모드 복귀 */
+    reverseExitPrice: number | null;
+  };
   lastCycle: { cycleNo: number; startDate: string; endDate: string | null; principal: number; profit: number | null; profitPct: number | null } | null;
   pendingCount: number;
   engineRunning: boolean;

@@ -16,6 +16,16 @@ import {
   ImuState,
 } from '../core/engine';
 import { UsMarketCalendar } from '../core/marketTime';
+import {
+  computeReverseLegs,
+  isExhausted,
+  isReverseKind,
+  reverseExitPrice,
+  reverseStarPrice,
+  reverseTAfterFill,
+  shouldExitReverse,
+  REVERSE_STAR_DAYS,
+} from '../core/reverse';
 import { LaofusEngineState } from '../entities/engine-state.entity';
 import { LaofusCycle } from '../entities/cycle.entity';
 import { LaofusTrade } from '../entities/trade.entity';
@@ -109,6 +119,9 @@ export class LaofusEngineService {
       tAfter = s.T;
     } else if (decisionIn.action === 'SELL' && decisionIn.kind === '쿼터매도') {
       tAfter = round4(s.T * 0.75);
+    } else if (isReverseKind(decisionIn.kind)) {
+      // 리버스: 체결 시점 T 기준(매도 ×0.9, 쿼터매수 T+(20−T)×0.25, 분할 그대로)
+      tAfter = reverseTAfterFill(decisionIn.kind, s.T);
     }
     const d: FillDecision = tAfter === decisionIn.tAfter ? decisionIn : { ...decisionIn, tAfter };
 
@@ -152,6 +165,7 @@ export class LaofusEngineService {
           avgPrice: String(next.avgPrice),
           cash: String(next.cash),
           cycleDone: cycleClosed,
+          ...(d.kind === '리버스첫매도' ? { reverseFirstSold: true } : {}),
         },
       );
       if (pendingId !== null) {
@@ -198,13 +212,13 @@ export class LaofusEngineService {
       ? {
           action: 'BUY',
           amountUsd: Number(p.requestAmount),
-          kind: p.kind as '전액' | '절반' | '사이클시작' | '분할',
+          kind: p.kind as Extract<FillDecision, { action: 'BUY' }>['kind'],
           tAfter: Number(p.tAfter),
         }
       : {
           action: 'SELL',
           quantity: Number(p.requestQuantity),
-          kind: p.kind as '쿼터매도' | '전량매도',
+          kind: p.kind as Extract<FillDecision, { action: 'SELL' }>['kind'],
           tAfter: Number(p.tAfter),
         };
   }
@@ -333,6 +347,25 @@ export class LaofusEngineService {
 
       const cal = (await this.toss.getUsMarketCalendar()) as UsMarketCalendar;
       const buyUsDate = cal.today.regularMarket ? cal.today.date : null;
+
+      // ── 리버스모드 (방법론 2.소진후 리버스모드, 도입 방식 B: 진입·복귀는 앱에서 확인)
+      if (row.modePrompt) {
+        const what = row.modePrompt === 'enter-reverse' ? '리버스모드 전환' : '일반모드 복귀';
+        await this.event('warn', `${what} 확인 대기 — 앱 운영 화면에서 확인해야 주문을 다시 내요`, runId);
+        lines.push(`${what} 확인 대기 — 새 주문 없음`);
+        return lines;
+      }
+      if (row.mode !== 'reverse' && s.T > 0 && isExhausted(s.T)) {
+        if (opts.live) {
+          await this.stateRepo.update({ symbol: SYMBOL }, { modePrompt: 'enter-reverse' });
+          await this.event('warn', `소진(T=${s.T} > 19) — 리버스모드 전환 확인 필요. 확인 전까지 새 주문 없음`, runId);
+        }
+        lines.push(`소진(T=${s.T}) — 리버스모드 전환 확인 대기`);
+        return lines;
+      }
+      if (row.mode === 'reverse') {
+        return await this.runReverse(s, row, opts, runId, log, lines, remainingPending, buyUsDate);
+      }
 
       if (s.T === 0 || s.quantity <= 0) {
         return await this.runCycleStart(s, opts, runId, log, lines, remainingPending, buyUsDate, row);
@@ -502,6 +535,174 @@ export class LaofusEngineService {
     } finally {
       this.running = false;
     }
+  }
+
+  /** 직전 완결 일봉 종가(최신순) — 오늘(KST) 날짜 봉은 아직 안 끝났을 수 있어 뺀다 */
+  private async recentCloses(n: number): Promise<number[]> {
+    const today = kstDate();
+    const { candles } = await this.toss.getCandles(SYMBOL, '1d', n + 3);
+    return candles
+      .filter((c) => c.timestamp.slice(0, 10) !== today)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, n)
+      .map((c) => Number(c.closePrice));
+  }
+
+  /**
+   * 리버스모드 하루 실행 — core/reverse.ts 규칙.
+   * 첫매도가 체결되기 전: 보유÷10을 기준가×0.8 LOC로 매도만(매수 없음).
+   * 이후: 직전 5거래일 종가 평균(별지점) LOC 매도 ÷10 + 잔금÷4 쿼터매수(별지점−0.01 LOC + 분할 사다리).
+   * 복귀 조건(직전 종가 > 평단×0.8)이면 주문 없이 확인 대기로 둔다(도입 방식 B).
+   * 하루 1회 접수·휴장일 스킵·미회수 매도 대기 시 매도 스킵·매수가능금액 검사는 일반모드와 같다.
+   */
+  private async runReverse(
+    s: ImuState,
+    row: LaofusEngineState,
+    opts: RunOptions,
+    runId: string,
+    log: (m: string) => void,
+    lines: string[],
+    remainingPending: number,
+    buyUsDate: string | null,
+  ): Promise<string[]> {
+    const closes = await this.recentCloses(REVERSE_STAR_DAYS);
+    const star = reverseStarPrice(closes);
+    if (star === null) {
+      await this.event(
+        'error',
+        `리버스 별지점 계산 불가 — 직전 종가 ${closes.length}개(${REVERSE_STAR_DAYS}개 필요), 주문 중단`,
+        runId,
+      );
+      lines.push('오류: 리버스 별지점 계산 불가');
+      return lines;
+    }
+    const lastClose = closes[0]!;
+    log(
+      `리버스모드: T=${s.T}, 보유=${s.quantity}, 평단=$${s.avgPrice}, 잔금=$${s.cash} | ` +
+        `별지점(5일 평균)=$${star}, 직전 종가=$${lastClose}, 복귀선=$${reverseExitPrice(s.avgPrice)} | 첫매도 ${row.reverseFirstSold ? '완료' : '전'}`,
+    );
+
+    if (row.reverseFirstSold && shouldExitReverse(lastClose, s.avgPrice)) {
+      if (opts.live) {
+        await this.stateRepo.update({ symbol: SYMBOL }, { modePrompt: 'exit-reverse' });
+        await this.event(
+          'warn',
+          `리버스 복귀 조건 충족(종가 $${lastClose} > 평단×0.8 $${reverseExitPrice(s.avgPrice)}) — 일반모드 복귀 확인 필요. 확인 전까지 새 주문 없음`,
+          runId,
+        );
+      }
+      lines.push('리버스 복귀 조건 충족 — 일반모드 복귀 확인 대기');
+      return lines;
+    }
+
+    const refPrice = await this.toss
+      .getPrice(SYMBOL)
+      .then((p) => Number(p.lastPrice))
+      .catch(() => lastClose);
+    const legs = computeReverseLegs(s, { firstSold: row.reverseFirstSold, refPrice, star });
+    const sellOrders = legs.sell.map((l) => ({ ...l, orderPrice: capLegPriceForDeviation(l.price, refPrice).price }));
+    const buyOrders = legs.buy.map((l) => ({ ...l, orderPrice: capLegPriceForDeviation(l.price, refPrice).price }));
+
+    if (!opts.live) {
+      for (const l of sellOrders) log(`[dry] LOC 매도 예정: ${l.quantity}주 @ $${l.orderPrice} (${l.kind})`);
+      for (const l of buyOrders) log(`[dry] LOC 매수 예정: ${l.quantity}주 @ $${l.orderPrice} (${l.kind})`);
+      if (sellOrders.length + buyOrders.length === 0) log('[dry] 오늘 걸 리버스 주문 없음');
+      lines.push('dry-run — 주문 미실행');
+      return lines;
+    }
+
+    const usDate = buyUsDate ?? kstDate();
+    const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
+
+    // ── 매도
+    if (!opts.force && !buyUsDate) {
+      log('리버스 매도 스킵: 오늘은 미국 정규장 휴장일');
+    } else if (!opts.force && row.lastSellDecisionUsDate === buyUsDate) {
+      log(`리버스 매도 스킵: 오늘(${buyUsDate}) 이미 접수함`);
+    } else if (sellOrders.length === 0) {
+      log('리버스 매도: 보유 ÷ 10이 0주 — 매도 없음');
+    } else if (remainingPending > 0) {
+      await this.event('warn', `체결 대기 주문 ${remainingPending}건 미회수 — 리버스 매도 스킵`, runId);
+      lines.push('리버스 매도 스킵 — 미회수 주문 존재');
+    } else {
+      let idx = 0;
+      for (const l of sellOrders) {
+        idx += 1;
+        const clientOrderId = `imu-${usDate.replaceAll('-', '')}-rs${idx}`;
+        const placed = await this.toss.sellLoc(SYMBOL, String(l.quantity), String(l.orderPrice), clientOrderId);
+        log(`LOC 매도 접수: ${l.quantity}주 @ $${l.orderPrice} (${l.kind}) — ${placed.orderId}`);
+        await this.pendingRepo.save({
+          orderId: placed.orderId,
+          clientOrderId,
+          symbol: SYMBOL,
+          side: 'SELL',
+          kind: l.kind,
+          tBefore: String(s.T),
+          tAfter: String(reverseTAfterFill(l.kind, s.T)),
+          requestAmount: null,
+          requestQuantity: String(l.quantity),
+          cycleId: cycleRow?.id ?? 0,
+          status: 'PENDING',
+        });
+      }
+      await this.stateRepo.update({ symbol: SYMBOL }, { lastSellDecisionUsDate: usDate });
+      await this.event('info', `리버스 LOC 매도 ${sellOrders.length}건 접수`, runId);
+      lines.push(`리버스 LOC 매도 ${sellOrders.length}건 접수`);
+    }
+
+    // ── 매수 (첫매도 체결 전에는 없음)
+    if (!row.reverseFirstSold) {
+      log('리버스 첫날 — 매수 없음(첫매도 체결 후부터 쿼터매수)');
+    } else if (!opts.force && !buyUsDate) {
+      log('리버스 매수 스킵: 오늘은 미국 정규장 휴장일');
+    } else if (!opts.force && row.lastBuyDecisionUsDate === buyUsDate) {
+      log(`리버스 매수 스킵: 오늘(${buyUsDate}) 이미 접수함`);
+    } else if (buyOrders.length === 0) {
+      log(`리버스 매수: 쿼터매수액 $${round2(s.cash / 4)}로 별지점에서 1주도 못 삼 — 매수 없음`);
+    } else {
+      const total = worstCaseLocSpend(buyOrders);
+      const bp = Number(await this.toss.getBuyingPower('USD'));
+      if (bp < total) {
+        await this.event('error', `계좌 매수가능금액 $${bp} < 리버스 매수 LOC 합계 $${total} — 매수 스킵`, runId);
+        lines.push('리버스 매수 스킵 — 매수가능금액 부족');
+      } else {
+        let idx = 0;
+        for (const l of buyOrders) {
+          idx += 1;
+          const clientOrderId = `imu-${usDate.replaceAll('-', '')}-rb${idx}`;
+          let placed: { orderId: string };
+          try {
+            placed = await this.toss.buyLoc(SYMBOL, String(l.quantity), String(l.orderPrice), clientOrderId);
+          } catch (e) {
+            if (l.kind !== '리버스분할') throw e;
+            await this.event(
+              'warn',
+              `리버스 분할 LOC 접수 실패(건너뜀): ${l.quantity}주 @ $${l.orderPrice} — ${e instanceof Error ? e.message : e}`,
+              runId,
+            );
+            continue;
+          }
+          log(`LOC 매수 접수: ${l.quantity}주 @ $${l.orderPrice} (${l.kind}) — ${placed.orderId}`);
+          await this.pendingRepo.save({
+            orderId: placed.orderId,
+            clientOrderId,
+            symbol: SYMBOL,
+            side: 'BUY',
+            kind: l.kind,
+            tBefore: String(s.T),
+            tAfter: String(reverseTAfterFill(l.kind, s.T)),
+            requestAmount: String(round2(l.quantity * l.orderPrice)),
+            requestQuantity: null,
+            cycleId: cycleRow?.id ?? 0,
+            status: 'PENDING',
+          });
+        }
+        await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
+        await this.event('info', `리버스 LOC 매수 ${buyOrders.length}건 접수`, runId);
+        lines.push(`리버스 LOC 매수 ${buyOrders.length}건 접수`);
+      }
+    }
+    return lines;
   }
 
   /**

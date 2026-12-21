@@ -3,6 +3,8 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { TossClientService } from '@shared/toss/toss-client.service';
 import { round2 } from '../core/engine';
+import { reverseExitPrice, reverseStarPrice } from '../core/reverse';
+import { LaofusTrade } from '../entities/trade.entity';
 import { LaofusEngineState } from '../entities/engine-state.entity';
 import { LaofusCycle } from '../entities/cycle.entity';
 import { LaofusEvent } from '../entities/event.entity';
@@ -22,7 +24,15 @@ export const MIN_PRINCIPAL_PRICE_MULTIPLE = 48;
 /** 보유수량 일치 허용 오차 — 엔진(engine.service run)과 같은 기준 */
 const QTY_TOLERANCE = 0.0001;
 
-export const OPS_ACTIONS = ['start-cycle', 'end-cycle', 'pause', 'resume', 'run'] as const;
+export const OPS_ACTIONS = [
+  'start-cycle',
+  'reopen-cycle',
+  'end-cycle',
+  'pause',
+  'resume',
+  'run',
+  'mode-confirm',
+] as const;
 export type OpsAction = (typeof OPS_ACTIONS)[number];
 export type OpsPhase = 'running' | 'paused' | 'waiting';
 
@@ -123,6 +133,10 @@ export class LaofusOpsService {
         principal: Number(state.principal),
         cycleDone: state.cycleDone,
         paused: state.paused,
+        mode: state.mode === 'reverse' ? 'reverse' : 'normal',
+        modePrompt: state.modePrompt,
+        reverseFirstSold: state.reverseFirstSold,
+        reverseExitPrice: state.mode === 'reverse' ? reverseExitPrice(Number(state.avgPrice)) : null,
       },
       lastCycle: lastCycle
         ? {
@@ -154,7 +168,9 @@ export class LaofusOpsService {
 
     const allowed: Record<OpsAction, OpsPhase[]> = {
       'start-cycle': ['waiting'],
+      'reopen-cycle': ['waiting'],
       'end-cycle': ['running', 'paused'],
+      'mode-confirm': ['running', 'paused'],
       pause: ['running'],
       resume: ['paused'],
       run: ['running'],
@@ -231,6 +247,97 @@ export class LaofusOpsService {
           ...computeCycleProfit({ cash, principal: cyclePrincipal, quantity, avgPrice }),
         });
       }
+    }
+
+    if (action === 'mode-confirm') {
+      const prompt = state.modePrompt;
+      checks.push({
+        key: 'prompt',
+        ok: prompt === 'enter-reverse' || prompt === 'exit-reverse',
+        label: '모드 전환 확인 대기 중',
+        detail:
+          prompt === 'enter-reverse'
+            ? '소진 → 리버스모드'
+            : prompt === 'exit-reverse'
+              ? '리버스 → 일반모드'
+              : '대기 중인 전환 없음',
+      });
+      checks.push(await this.holdingCheck(state));
+      checks.push(this.liveCheck());
+      const t = Number(state.t);
+      const cash = Number(state.cash);
+      const avg = Number(state.avgPrice);
+      const qty = Number(state.quantity);
+      const closes = await this.recentCloses(5);
+      Object.assign(preview, {
+        prompt,
+        t,
+        cash,
+        quantity: qty,
+        avgPrice: avg,
+        lastClose: closes[0] ?? null,
+        star: reverseStarPrice(closes),
+        exitPrice: reverseExitPrice(avg),
+        firstSellQty: Math.floor(qty / 10),
+        nextBuyAmount: t < 20 ? round2(cash / (20 - t)) : null,
+        nextRunAt: this.nextRunAt(),
+      });
+    }
+
+    if (action === 'reopen-cycle') {
+      const lastCycle = await this.cycleRepo.findOne({ where: { symbol: SYMBOL }, order: { cycleNo: 'DESC' } });
+      const lastTrade = lastCycle
+        ? await this.ds.getRepository(LaofusTrade).findOne({ where: { cycleId: lastCycle.id }, order: { seq: 'DESC' } })
+        : null;
+      const endCash = lastTrade ? Number(lastTrade.cashAfter) : 0;
+      const amount = principal === undefined || principal === null ? endCash : Number(principal);
+      const valid = Number.isFinite(amount) && amount > 0;
+      const [totalCashStr, pending, pool, dcaSpent] = await Promise.all([
+        this.toss.getBuyingPower('USD'),
+        this.pendingRepo.count({ where: { status: 'PENDING' } }),
+        this.vrPool(),
+        this.dcaSpent(),
+      ]);
+      const totalCash = Number(totalCashStr);
+      checks.push({
+        key: 'lastCycle',
+        ok: !!lastCycle && !!lastCycle.endDate && lastCycle.cycleNo === state.cycleNo,
+        label: '이어갈 사이클',
+        detail: lastCycle ? `${lastCycle.cycleNo}차 (${lastCycle.endDate ?? '진행 중'} 종료)` : '사이클 기록 없음',
+      });
+      checks.push({ key: 'pending', ok: pending === 0, label: '대기 주문 없음', detail: `${pending}건` });
+      checks.push(await this.holdingCheck(state));
+      const cashPlan = computeStartCash({ totalCash, principal: valid ? amount : 0, pool, dcaSpent });
+      checks.push({
+        key: 'cash',
+        ok: valid && cashPlan.ok,
+        label: '예수금 충분',
+        detail: `VR 몫 ${usd(cashPlan.vrCashAfter + dcaSpent)} ${cashPlan.ok ? '≥' : '<'} Pool ${usd(pool)}${
+          cashPlan.ok ? '' : ` (${usd(-cashPlan.margin)} 부족)`
+        }`,
+      });
+      checks.push(this.liveCheck());
+      const t = Number(state.t);
+      const cyclePrincipal = lastCycle ? Number(lastCycle.principal) : Number(state.principal);
+      Object.assign(preview, {
+        cycleNo: lastCycle?.cycleNo ?? state.cycleNo,
+        endDate: lastCycle?.endDate ?? null,
+        endCash,
+        amount: valid ? amount : null,
+        principalBefore: cyclePrincipal,
+        principalAfter: valid ? round2(cyclePrincipal + amount - endCash) : null,
+        t,
+        quantity: Number(state.quantity),
+        avgPrice: Number(state.avgPrice),
+        exhausted: t > 19,
+        nextBuyAmount: valid && t < 20 ? round2(amount / (20 - t)) : null,
+        totalCash,
+        pool,
+        dcaSpent,
+        maxAmount: cashPlan.maxPrincipal,
+        margin: cashPlan.margin,
+        nextRunAt: this.nextRunAt(),
+      });
     }
 
     if (action === 'start-cycle') {
@@ -340,6 +447,10 @@ export class LaofusOpsService {
           return await this.doStartCycle(check);
         case 'run':
           return await this.doRun();
+        case 'reopen-cycle':
+          return await this.doReopenCycle(check);
+        case 'mode-confirm':
+          return await this.doModeConfirm();
       }
     } finally {
       this.busy = false;
@@ -448,6 +559,52 @@ export class LaofusOpsService {
     return { message: `${pv.cycleNo}차 사이클을 시작했어요` };
   }
 
+  /**
+   * 끝낸 사이클 이어가기 — 종료 기록을 지우고 잔금을 다시 넣는다. T·보유·평단은 그대로라
+   * "그날 그 상태로 다음 날 이어간 것"과 같다. 넣는 돈이 종료 때 잔금과 다르면 차액만큼 원금을 고친다.
+   */
+  private async doReopenCycle(check: OpsPreview) {
+    const pv = check.preview as { cycleNo: number; amount: number; principalAfter: number };
+    const cycle = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: pv.cycleNo } });
+    if (!cycle) throw new BadRequestException('이어갈 사이클이 없어요.');
+    await this.ds.transaction(async (m) => {
+      await m.getRepository(LaofusCycle).update(cycle.id, {
+        endDate: null,
+        profit: null,
+        profitPct: null,
+        principal: String(pv.principalAfter),
+      });
+      await m
+        .getRepository(LaofusEngineState)
+        .update(
+          { symbol: SYMBOL },
+          { cycleDone: false, paused: false, cash: String(pv.amount), principal: String(pv.principalAfter) },
+        );
+      await m.getRepository(LaofusEvent).save({
+        level: 'info',
+        source: 'engine',
+        message: `[앱] ${pv.cycleNo}차 사이클 이어가기 — 잔금 ${usd(pv.amount)} 다시 투입, 원금 ${usd(pv.principalAfter)}, T·보유·평단 그대로`,
+      });
+    });
+    return { message: `${pv.cycleNo}차 사이클을 이어가요` };
+  }
+
+  /** 모드 전환 확인(도입 방식 B) — 엔진이 남긴 modePrompt를 적용하고 지운다 */
+  private async doModeConfirm() {
+    const state = await this.getState();
+    if (state.modePrompt === 'enter-reverse') {
+      await this.stateRepo.update({ symbol: SYMBOL }, { mode: 'reverse', reverseFirstSold: false, modePrompt: null });
+      await this.appEvent('info', `[앱] 리버스모드 전환 확인 — T ${Number(state.t)}, 다음 실행에 첫매도(보유÷10)`);
+      return { message: '리버스모드로 전환했어요' };
+    }
+    if (state.modePrompt === 'exit-reverse') {
+      await this.stateRepo.update({ symbol: SYMBOL }, { mode: 'normal', reverseFirstSold: false, modePrompt: null });
+      await this.appEvent('info', `[앱] 일반모드 복귀 확인 — T ${Number(state.t)} 유지`);
+      return { message: '일반모드로 돌아왔어요' };
+    }
+    throw new BadRequestException('확인할 모드 전환이 없어요.');
+  }
+
   private async doRun() {
     await this.appEvent('info', '[앱] 지금 실행(실주문) 요청');
     const lines = await this.engine.run({ live: true, force: true, injectedPrice: null });
@@ -502,6 +659,17 @@ export class LaofusOpsService {
       'SELECT COALESCE(SUM(amount), 0) AS spent FROM ad.spacex_entries',
     );
     return round2(Number(r[0]?.spent ?? 0));
+  }
+
+  /** 직전 완결 일봉 종가(최신순) — 엔진 recentCloses와 같은 기준 */
+  private async recentCloses(n: number): Promise<number[]> {
+    const today = kstDate();
+    const { candles } = await this.toss.getCandles(SYMBOL, '1d', n + 3);
+    return candles
+      .filter((c) => c.timestamp.slice(0, 10) !== today)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, n)
+      .map((c) => Number(c.closePrice));
   }
 
   private nextRunAt(): string | null {

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, Like, Repository } from 'typeorm';
 import { TossClientService, TossOrder } from '@shared/toss/toss-client.service';
 import {
   applyFill,
   belowDeviationPrice,
+  canceledBuysToReplace,
   capBuyPrice,
   capSellPrice,
   computeBuyLocLegs,
@@ -14,13 +15,14 @@ import {
   computeSellLocLegs,
   round2,
   round4,
+  REPLACED_SUFFIX,
   sortForReconcile,
   tAfterFullSell,
   worstCaseLocSpend,
   Decision,
   ImuState,
 } from '../core/engine';
-import { UsMarketCalendar } from '../core/marketTime';
+import { activeRegularSession, UsMarketCalendar } from '../core/marketTime';
 import {
   computeReverseLegs,
   isExhausted,
@@ -263,7 +265,94 @@ export class LaofusEngineService {
     return remaining;
   }
 
-  async reconcileOnly(): Promise<string[]> {
+  /**
+   * 개장 직후, 체결 없이 취소된 그날 매수를 지금 시세에 맞춰(현재가 +20% 이하) 같은 수량으로 한 번 다시 건다.
+   * 가격은 내리기만 하므로 원래 매수표보다 비싸게 사거나 1회매수금을 넘겨 쓰지 않는다.
+   */
+  private async replaceCanceledBuys(runId: string, log: (m: string) => void): Promise<void> {
+    const row = await this.stateRepo.findOne({ where: { symbol: SYMBOL } });
+    if (!row || row.cycleDone || row.paused || row.modePrompt) return;
+    const session = activeRegularSession((await this.toss.getUsMarketCalendar()) as UsMarketCalendar);
+    if (!session.active || !session.usDate) return;
+
+    const rows = await this.pendingRepo.find({
+      where: { symbol: SYMBOL, side: 'BUY', clientOrderId: Like(`imu-${session.usDate.replaceAll('-', '')}-%`) },
+    });
+    const targets = canceledBuysToReplace(rows, session.usDate).filter(
+      (p) => isReverseKind(p.kind) === (row.mode === 'reverse'),
+    );
+    if (targets.length === 0) return;
+
+    const holding = await this.toss.getHolding(SYMBOL);
+    const actualQty = holding ? Number(holding.quantity) : 0;
+    if (Math.abs(actualQty - Number(row.quantity)) > 0.0001) {
+      await this.event(
+        'error',
+        `취소된 매수 재접수 중단 — 계좌 보유(${actualQty})와 DB(${Number(row.quantity)}) 불일치`,
+        runId,
+      );
+      return;
+    }
+
+    const refPrice = Number((await this.toss.getPrice(SYMBOL)).lastPrice);
+    if (!(refPrice > 0)) throw new Error('취소된 매수 재접수 중단 — 현재가 조회 실패');
+    const legs: { p: LaofusPendingOrder; quantity: number; orderPrice: number }[] = [];
+    for (const p of targets) {
+      const order = await this.toss.getOrder(p.orderId);
+      legs.push({
+        p,
+        quantity: Number(order.quantity),
+        orderPrice: capBuyPrice(Number(order.price), refPrice).price,
+      });
+    }
+
+    const total = worstCaseLocSpend(legs);
+    const bp = Number(await this.toss.getBuyingPower('USD'));
+    if (bp < total) {
+      await this.event('error', `취소된 매수 재접수 스킵 — 매수가능금액 $${bp} < $${total}`, runId);
+      return;
+    }
+
+    let placedCount = 0;
+    for (const { p, quantity, orderPrice } of legs) {
+      const clientOrderId = `${p.clientOrderId}${REPLACED_SUFFIX}`;
+      try {
+        const placed = await this.toss.buyLoc(SYMBOL, String(quantity), String(orderPrice), clientOrderId);
+        await this.pendingRepo.save({
+          orderId: placed.orderId,
+          clientOrderId,
+          symbol: SYMBOL,
+          side: 'BUY',
+          kind: p.kind,
+          tBefore: p.tBefore,
+          tAfter: p.tAfter,
+          requestAmount: String(round2(quantity * orderPrice)),
+          requestQuantity: null,
+          cycleId: p.cycleId,
+          status: 'PENDING',
+        });
+        placedCount += 1;
+        log(`취소된 매수 재접수: ${quantity}주 @ $${orderPrice} (${p.kind}) — ${placed.orderId}`);
+      } catch (e) {
+        await this.event(
+          'error',
+          `취소된 매수 재접수 실패: ${quantity}주 @ $${orderPrice} (${p.kind}) — ${e instanceof Error ? e.message : e}`,
+          runId,
+        );
+      }
+    }
+    if (placedCount > 0) {
+      const qty = legs.reduce((a, l) => a + l.quantity, 0);
+      await this.event(
+        'warn',
+        `취소된 매수 ${placedCount}/${legs.length}건 재접수 (대상 ${qty}주, 기준가 $${refPrice})`,
+        runId,
+      );
+    }
+  }
+
+  /** @param opts.replaceCanceled 취소된 그날 매수를 다시 건다(실주문) — 개장 직후 회수에서만 켠다 */
+  async reconcileOnly(opts: { replaceCanceled?: boolean } = {}): Promise<string[]> {
     if (this.running) return ['이미 실행 중 — 동시 실행 불가'];
     this.running = true;
     const runId = randomUUID();
@@ -276,11 +365,12 @@ export class LaofusEngineService {
       const hasPending = await this.pendingRepo.exists({ where: { status: 'PENDING' } });
       if (!hasPending) {
         log('회수 대상 없음');
-        return lines;
+      } else {
+        await this.event('info', '=== 체결 회수 실행 ===', runId);
+        const remaining = await this.reconcile(runId, log);
+        if (remaining > 0) await this.event('info', `회수 후에도 대기 ${remaining}건 — 다음 실행에서 재시도`, runId);
       }
-      await this.event('info', '=== 체결 회수 실행 ===', runId);
-      const remaining = await this.reconcile(runId, log);
-      if (remaining > 0) await this.event('info', `회수 후에도 대기 ${remaining}건 — 다음 실행에서 재시도`, runId);
+      if (opts.replaceCanceled) await this.replaceCanceledBuys(runId, log);
       return lines;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

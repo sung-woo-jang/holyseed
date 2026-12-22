@@ -249,6 +249,31 @@ export function sortForReconcile<T extends { id: number; clientOrderId: string; 
   });
 }
 
+/** 다시 건 주문의 clientOrderId 꼬리표 — 한 주문은 한 번만 다시 건다 */
+export const REPLACED_SUFFIX = '-r';
+
+/**
+ * 그날(usDate) 낸 매수 중 체결 없이 취소돼 다시 걸어야 하는 것.
+ * 접수 뒤 급락하면 주문가가 시세보다 너무 높아져 증권사가 LOC 매수를 취소한다(2026-12-22 실제 발생).
+ */
+export function canceledBuysToReplace<T extends { id: number; clientOrderId: string; side: string; status: string }>(
+  rows: T[],
+  usDate: string,
+): T[] {
+  const prefix = `imu-${usDate.replaceAll('-', '')}-`;
+  const ids = new Set(rows.map((r) => r.clientOrderId));
+  return rows
+    .filter(
+      (r) =>
+        r.side === 'BUY' &&
+        r.status === 'FAILED' &&
+        r.clientOrderId.startsWith(prefix) &&
+        !r.clientOrderId.endsWith(REPLACED_SUFFIX) &&
+        !ids.has(r.clientOrderId + REPLACED_SUFFIX),
+    )
+    .sort((a, b) => a.id - b.id);
+}
+
 export function applyFill(
   s: ImuState,
   d: Decision,

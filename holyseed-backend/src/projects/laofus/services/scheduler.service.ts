@@ -95,10 +95,10 @@ export class LaofusSchedulerService implements OnModuleInit {
 
   @Cron('40 9 * * 1-5', { name: 'laofus-reconcile-open', timeZone: 'America/New_York' })
   async reconcileOpen(): Promise<void> {
-    await this.reconcileTick('개장+10분');
+    await this.reconcileTick('개장+10분', this.live);
   }
 
-  private async reconcileTick(slot: string): Promise<void> {
+  private async reconcileTick(slot: string, replaceCanceled = false): Promise<void> {
     if (!this.enabled) {
       const message = `회수 스케줄 ${slot} — LAOFUS_SCHEDULER=false, 스킵`;
       this.logger.log(message);
@@ -106,7 +106,7 @@ export class LaofusSchedulerService implements OnModuleInit {
       return;
     }
     this.logger.log(`회수 스케줄 ${slot} 트리거`);
-    await this.engine.reconcileOnly();
+    await this.engine.reconcileOnly({ replaceCanceled });
   }
 
   private async tick(slot: string): Promise<void> {

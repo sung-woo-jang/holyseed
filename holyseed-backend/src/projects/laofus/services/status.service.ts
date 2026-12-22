@@ -63,7 +63,7 @@ export function mergeSameDayBuys(trades: LaofusTrade[]): LaofusTrade[] {
     const amount = group.reduce((sum, g) => sum + Number(g.amount), 0);
     merged.push({
       ...last, // avgAfter/qtyAfter/cashAfter/tAfter 등 최종 상태는 마지막 체결 기준
-      kind: group[0].kind === '사이클시작' ? '사이클시작' : halfOnly ? '절반' : '전액',
+      kind: group.some((g) => g.kind === '사이클시작') ? '사이클시작' : halfOnly ? '절반' : '전액',
       quantity: String(quantity),
       amount: String(Math.round(amount * 100) / 100),
       price: String(Math.round((amount / quantity) * 10000) / 10000),
@@ -108,9 +108,9 @@ export interface LaofusOrderLogRow {
   placedAt: string;
 }
 
-/** clientOrderId 형식 `imu-YYYYMMDD-b1` / `-s2` 에서 leg 번호 추출 */
+/** clientOrderId 형식 `imu-YYYYMMDD-b1` / `-s2`(다시 건 매수는 끝에 `-r`)에서 leg 번호 추출 */
 export function legOfClientOrderId(clientOrderId: string | null | undefined): number | null {
-  const m = /^imu-\d{8}-[bs](\d+)$/.exec(clientOrderId ?? '');
+  const m = /^imu-\d{8}-[bs](\d+)(?:-r)?$/.exec(clientOrderId ?? '');
   return m ? Number(m[1]) : null;
 }
 

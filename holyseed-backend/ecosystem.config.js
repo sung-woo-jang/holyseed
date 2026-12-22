@@ -55,9 +55,10 @@ module.exports = {
         CORS_ORIGINS: 'https://holyseed.p-e.kr,https://ad.holyseed.p-e.kr,https://wedding.holyseed.p-e.kr',
         LAOFUS_LIVE: 'true',
         LAOFUS_SCHEDULER: 'true',
-        // 20분할 스탠딩 LOC — KST 하루 한 번(월~금). 토스 market-calendar의 today.date가 KST 날짜 그대로
-        // 그날 미국 정규장을 가리켜서, 화~토(2-6)로 잡으면 월요일 장이 빠진다(2026-09-14 발생).
-        LAOFUS_LEGS_CRON: '0 9 * * 1-5',
+        // 20분할 스탠딩 LOC — 하루 한 번, 미국 동부 20:00(KST 여름 09:00·겨울 10:00, 토스 주문 시작 시각).
+        // ET 일~목 = KST 월~금. 토스 market-calendar의 today.date가 KST 날짜 그대로
+        // 그날 미국 정규장을 가리켜서, KST 화~토로 잡으면 월요일 장이 빠진다(2026-09-14 발생).
+        LAOFUS_LEGS_CRON_ET: '0 20 * * 0-4',
         VR_LIVE: 'true',
         VR_SCHEDULER: 'true',
         VR_RUN_CRON: '* * * * *', // 1분마다: 체결 회수 → 예약주문 계단 보충 → 안전장치

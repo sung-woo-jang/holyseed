@@ -3,17 +3,33 @@ import { Cron, SchedulerRegistry } from '@nestjs/schedule';
 import { CronJob } from 'cron';
 import { LaofusEngineService } from './engine.service';
 
+/** ET 20:00 일~목 = KST 월~금 09:00(여름)·10:00(겨울) */
+export const DEFAULT_LEGS_CRON_ET = '0 20 * * 0-4';
+export const LEGS_CRON_TIME_ZONE = 'America/New_York';
+
+/** 발화 시각의 KST 'HH:MM' 라벨 */
+export function kstSlot(at: Date): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Seoul',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(at);
+}
+
 /**
  * 무매 엔진 스케줄러.
  *
  * 20분할 온주 LOC 전환(2026-09) 이후 매수·매도 둘 다 engine_state만으로 계산되는 스탠딩 LOC라
- * 현재가 관찰이 필요 없다 — 그래서 하루 한 번 `engine.run()`을 부르는 크론(LAOFUS_LEGS_CRON,
- * 기본 KST 09:00, 월~금) 하나면 충분하다. 개장 시각(EDT/EST)과도 무관해서 이중 등록도 필요 없음.
+ * 현재가 관찰이 필요 없다 — 그래서 하루 한 번 `engine.run()`을 부르는 크론 하나면 충분하다.
+ * 시각은 America/New_York 20:00(LAOFUS_LEGS_CRON_ET)으로 등록한다 — 토스가 그날 주문을 받기 시작하는
+ * 시각(주간거래 시작)이 여름 KST 09:00, 겨울 KST 10:00이라 KST로 고정하면 겨울에 전부 거부된다
+ * (2026-12-22 실제 발생: 422 order-hours-closed).
  * 오늘이 휴장일이거나 이미 오늘 접수했으면(lastBuyDecisionUsDate/lastSellDecisionUsDate) 자동 스킵.
  *
- * 요일 범위는 반드시 월~금(1-5)이어야 한다 — 토스 market-calendar API의 today.date는 KST 날짜
+ * 요일은 KST 월~금이어야 한다. ET 20:00은 KST 다음날 아침이라 ET로는 일~목(0-4)이다 — 토스 market-calendar API의 today.date는 KST 날짜
  * 그대로가 그날의 미국 정규장 세션을 가리키므로(마켓 캘린더 응답으로 직접 확인, 2026-09-14),
- * 화~토(2-6)로 잡으면 월요일 정규장이 통째로 누락된다(2026-09-14 실제 발생 버그).
+ * KST 화~토로 잡으면 월요일 정규장이 통째로 누락된다(2026-09-14 실제 발생 버그).
  *
  * (예전엔 매도가 현재가 판단이 필요해서 장중 5분 감시 + 마감 전 EOD 이중 크론이 있었는데,
  * 방법론 원문대로 매도도 "보유량 1/4+3/4 스탠딩 LOC"로 걸 수 있다는 걸 확인하고 통째로 걷어냄
@@ -32,7 +48,7 @@ import { LaofusEngineService } from './engine.service';
 @Injectable()
 export class LaofusSchedulerService implements OnModuleInit {
   private readonly logger = new Logger('LaofusScheduler');
-  private runJobs: { slot: string; name: string }[] = [];
+  private runJobs: string[] = [];
 
   constructor(
     private readonly engine: LaofusEngineService,
@@ -47,31 +63,23 @@ export class LaofusSchedulerService implements OnModuleInit {
     return process.env.LAOFUS_LIVE === 'true';
   }
 
-  /** cron 표현식 'm h * * d'에서 'HH:MM' 슬롯 라벨 추출 */
-  private slotOf(cron: string): string {
-    const [m, h] = cron.trim().split(/\s+/);
-    const pad = (v: string) => v.padStart(2, '0');
-    return /^\d+$/.test(m) && /^\d+$/.test(h) ? `${pad(h)}:${pad(m)}` : cron;
-  }
-
   onModuleInit(): void {
-    const spec = process.env.LAOFUS_LEGS_CRON ?? process.env.LAOFUS_BUY_CRON_1 ?? '0 9 * * 1-5';
+    const spec = process.env.LAOFUS_LEGS_CRON_ET ?? DEFAULT_LEGS_CRON_ET;
     const name = 'laofus-legs-1';
-    const slot = this.slotOf(spec);
-    const job = new CronJob(spec, () => void this.tick(slot), null, false, 'Asia/Seoul');
+    const job = new CronJob(spec, () => void this.tick(kstSlot(new Date())), null, false, LEGS_CRON_TIME_ZONE);
     this.registry.addCronJob(name, job);
     job.start();
-    this.runJobs.push({ slot, name });
-    this.logger.log(`매수/매도 LOC 크론 등록: ${name} '${spec}' (KST ${slot})`);
+    this.runJobs.push(name);
+    this.logger.log(`매수/매도 LOC 크론 등록: ${name} '${spec}' ET (다음 KST ${kstSlot(job.nextDate().toJSDate())})`);
   }
 
   /** 등록된 매매 크론의 다음 발화 시각 (ISO, 오름차순) — 대시보드 카운트다운용 */
   getNextRuns(): { slot: string; at: string }[] {
     return this.runJobs
-      .map(({ slot, name }) => ({
-        slot,
-        at: this.registry.getCronJob(name).nextDate().toJSDate().toISOString(),
-      }))
+      .map((name) => {
+        const at = this.registry.getCronJob(name).nextDate().toJSDate();
+        return { slot: kstSlot(at), at: at.toISOString() };
+      })
       .sort((a, b) => a.at.localeCompare(b.at));
   }
 

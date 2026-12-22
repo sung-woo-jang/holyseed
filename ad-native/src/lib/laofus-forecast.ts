@@ -57,7 +57,9 @@ export function forecastSource(
   if (!st) return { status: 'none', reason: '엔진 상태가 없어요' };
 
   const pending = (status.pendingOrders ?? []).filter((p) => p.status === 'PENDING' && p.symbol === 'SOXL');
-  if (pending.length > 0) {
+  // 정규장 마감 뒤엔 전량매도(DAY 지정가)만 애프터마켓 끝까지 남는다 — 지난 주문이라 다음 실행분을 보여준다
+  const onlyLeftover = pending.length > 0 && pending.every((p) => p.kind === '전량매도');
+  if (pending.length > 0 && !onlyLeftover) {
     if (!soxl) return { status: 'none', reason: '걸려 있는 주문을 불러오는 중이에요' };
     const orders: ForecastOrder[] = [];
     for (const p of pending) {

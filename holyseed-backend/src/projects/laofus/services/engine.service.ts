@@ -372,9 +372,15 @@ export class LaofusEngineService {
       }
 
       if (!opts.live) {
-        for (const leg of computeBuyLocLegs(s)) {
+        // 미리보기도 실주문과 같은 기준가 보정(±20%)을 거친 주문가로 보여 준다
+        const refPrice = await this.toss
+          .getPrice(SYMBOL)
+          .then((p) => Number(p.lastPrice))
+          .catch(() => null);
+        for (const leg of computeBuyLocLegs(s, refPrice ?? undefined)) {
+          const orderPrice = refPrice !== null ? capLegPriceForDeviation(leg.price, refPrice).price : leg.price;
           log(
-            `[dry] LOC 매수 예정: ${leg.quantity}주 @ $${leg.price} (${leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액'} 단위)`,
+            `[dry] LOC 매수 예정: ${leg.quantity}주 @ $${orderPrice} (${leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액'} 단위)`,
           );
         }
         for (const leg of computeSellLocLegs(s)) {

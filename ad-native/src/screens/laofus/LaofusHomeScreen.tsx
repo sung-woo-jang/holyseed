@@ -4,8 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Loader from '../../components/ui/Loader';
 import { laofusRestApi, type EventDto } from '../../api/laofus';
-import { computeIndicators, computeBuyLocLegs, computeSellLocLegs, SPLITS, type ImuState } from '../../lib/laofus-core';
-import { forecastSource, simulateClose } from '../../lib/laofus-forecast';
+import { computeIndicators, SPLITS, type ImuState } from '../../lib/laofus-core';
+import { forecastSource, simulateClose, type ForecastSource } from '../../lib/laofus-forecast';
 import { useTheme } from '../../lib/theme';
 import { useLiveInterval, useNowTick } from '../../lib/use-live-interval';
 import { freshnessTag, signedPct } from '../../lib/live-format';
@@ -43,33 +43,27 @@ function Tile({ label, labelRight, value, sub, color, theme }: { label: string; 
   );
 }
 
-/** 온주 LOC 스탠딩 주문은 engine_state만으로 계산되고 현재가와 무관 — 매수/매도 legs를 그대로 나열해서 보여준다 */
-function LegsCard({ s, price, theme }: { s: ImuState; price: number | null; theme: ReturnType<typeof useTheme> }) {
-  const distance = (legPrice: number) => (price ? signedPct(((legPrice - price) / price) * 100) : '');
-  const buyLegs = computeBuyLocLegs(s, price ?? undefined);
-  const sellLegs = computeSellLocLegs(s);
-  if (buyLegs.length === 0 && sellLegs.length === 0) {
-    return <Text style={{ color: theme.textMuted, fontSize: 13 }}>오늘 걸릴 주문 없음 (리버스모드 대상이거나 사이클 시작 대기)</Text>;
+/** 토스에 걸린 실제 주문, 아직 안 걸었으면 다음 실행 때 걸릴 주문 — 예상 체결 화면과 같은 목록·주문가 */
+function LegsCard({ source, price, theme }: { source: ForecastSource; price: number | null; theme: ReturnType<typeof useTheme> }) {
+  const distance = (legPrice: number | null) => (price && legPrice !== null ? signedPct(((legPrice - price) / price) * 100) : '');
+  if (source.status === 'none') {
+    return <Text style={{ color: theme.textMuted, fontSize: 13 }}>{source.reason}</Text>;
+  }
+  if (source.orders.length === 0) {
+    return <Text style={{ color: theme.textMuted, fontSize: 13 }}>걸릴 주문이 없어요</Text>;
   }
   return (
     <View style={{ gap: 8 }}>
-      {buyLegs.map((leg, i) => (
-        <View key={`b${i}`} style={styles.legRow}>
-          <Text style={{ color: theme.brand, fontSize: 12, fontWeight: '800', width: 54 }}>매수</Text>
-          <Text style={{ color: theme.text, fontSize: 13, fontWeight: '600', flex: 1 }}>
-            {leg.quantity}주 @ {usd(leg.price)}
+      {source.orders.map((o) => (
+        <View key={o.id} style={styles.legRow}>
+          <Text style={{ color: o.side === 'BUY' ? theme.brand : theme.danger, fontSize: 12, fontWeight: '800', width: 54 }}>
+            {o.side === 'BUY' ? '매수' : o.kind}
           </Text>
-          <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>{leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액'}</Text>
-          <Text style={[styles.legDistance, { color: theme.text }]}>{distance(leg.price)}</Text>
-        </View>
-      ))}
-      {sellLegs.map((leg, i) => (
-        <View key={`s${i}`} style={styles.legRow}>
-          <Text style={{ color: theme.danger, fontSize: 12, fontWeight: '800', width: 54 }}>{leg.kind}</Text>
           <Text style={{ color: theme.text, fontSize: 13, fontWeight: '600', flex: 1 }}>
-            {leg.quantity}주 @ {usd(leg.price)}
+            {o.quantity}주 @ {o.price === null ? '시장가' : usd(o.price)}
           </Text>
-          <Text style={[styles.legDistance, { color: theme.text }]}>{distance(leg.price)}</Text>
+          {o.side === 'BUY' && <Text style={{ color: theme.textMuted, fontSize: 11.5 }}>{o.kind}</Text>}
+          <Text style={[styles.legDistance, { color: theme.text }]}>{distance(o.price)}</Text>
         </View>
       ))}
     </View>
@@ -110,14 +104,17 @@ export default function LaofusHomeScreen({ navigation }: Props) {
     return { cycle: st.cycleNo, T: n(st.t), quantity: n(st.quantity), avgPrice: n(st.avgPrice), cash: n(st.cash), principal: n(st.principal) };
   }, [status]);
 
+  const source: ForecastSource | null = useMemo(
+    () => (status && s ? forecastSource(status, soxl, s, liveQ.data?.partial ?? false) : null),
+    [status, s, soxl, liveQ.data?.partial],
+  );
+
   /** 오늘 걸릴 주문 카드 한 줄 요약 — 현재가로 마감하면 체결되는 수량 */
   const forecastLine: string | null = useMemo(() => {
-    if (!status || !s || !soxl || soxl.price === null) return null;
-    const src = forecastSource(status, soxl, s, liveQ.data?.partial ?? false);
-    if (src.status === 'none') return src.reason;
-    const r = simulateClose(s, src.orders, soxl.price);
+    if (!s || !source || source.status === 'none' || !soxl || soxl.price === null) return null;
+    const r = simulateClose(s, source.orders, soxl.price);
     return `지금 ${usd(soxl.price)}로 마감하면 매수 ${r.buyQty > 0 ? `${r.buyQty}주` : '없음'} · 매도 ${r.sellQty > 0 ? `${r.sellQty}주` : '없음'}`;
-  }, [status, s, soxl, liveQ.data?.partial]);
+  }, [s, source, soxl]);
 
   const latestError: EventDto | null = useMemo(() => {
     if (!status) return null;
@@ -254,10 +251,14 @@ export default function LaofusHomeScreen({ navigation }: Props) {
               </View>
               {forecastLine && <Text style={{ color: theme.brand, fontSize: 12.5, marginBottom: 6 }}>{forecastLine}</Text>}
             </Pressable>
-            <Text style={{ color: theme.textMuted, fontSize: 11.5, marginBottom: 10 }}>
-              engine_state로 미리 계산되는 온주 LOC — 현재가와 무관, 장마감 종가로 자동 판정
-            </Text>
-            <LegsCard s={s} price={price?.price ?? null} theme={theme} />
+            {source && source.status !== 'none' && (
+              <Text style={{ color: theme.textMuted, fontSize: 11.5, marginBottom: 10 }}>
+                {source.status === 'placed'
+                  ? '토스에 걸려 있는 주문이에요 · 장마감 종가로 자동 판정'
+                  : '아직 접수 전이에요 · 매수가는 접수 때 현재가 +20%까지로 낮춰요'}
+              </Text>
+            )}
+            {source && <LegsCard source={source} price={price?.price ?? null} theme={theme} />}
           </View>
         </>
       )}

@@ -5,8 +5,11 @@ import { DataSource, Repository } from 'typeorm';
 import { TossClientService, TossOrder } from '@shared/toss/toss-client.service';
 import {
   applyFill,
-  capLegPriceForDeviation,
+  belowDeviationPrice,
+  capBuyPrice,
+  capSellPrice,
   computeBuyLocLegs,
+  computeCycleStartLegs,
   computeIndicators,
   computeSellLocLegs,
   round2,
@@ -385,7 +388,7 @@ export class LaofusEngineService {
           .then((p) => Number(p.lastPrice))
           .catch(() => null);
         for (const leg of computeBuyLocLegs(s, refPrice ?? undefined)) {
-          const orderPrice = refPrice !== null ? capLegPriceForDeviation(leg.price, refPrice).price : leg.price;
+          const orderPrice = refPrice !== null ? capBuyPrice(leg.price, refPrice).price : leg.price;
           log(
             `[dry] LOC 매수 예정: ${leg.quantity}주 @ $${orderPrice} (${leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액'} 단위)`,
           );
@@ -422,8 +425,7 @@ export class LaofusEngineService {
             await this.event('info', `체결 대기 주문 ${remainingPending}건 있지만 매수는 그대로 진행`, runId);
           }
           const orderLegs = legs.map((leg) => {
-            const cap =
-              refPrice !== null ? capLegPriceForDeviation(leg.price, refPrice) : { price: leg.price, capped: false };
+            const cap = refPrice !== null ? capBuyPrice(leg.price, refPrice) : { price: leg.price, capped: false };
             return { ...leg, orderPrice: cap.price, capped: cap.capped };
           });
           for (const leg of orderLegs) {
@@ -452,11 +454,13 @@ export class LaofusEngineService {
               try {
                 placed = await this.toss.buyLoc(SYMBOL, String(leg.quantity), String(leg.orderPrice), clientOrderId);
               } catch (e) {
-                // 기본 leg(별지점·평단) 실패는 기존처럼 런 전체 오류, 분할 사다리 실패는 그 단만 건너뛰고 계속
-                if (!leg.ladder) throw e;
+                // 기본 leg(별지점·평단) 실패는 런 전체 오류. 분할 사다리와, 현재가보다 20% 넘게 낮아 거부될 수 있는
+                // 기본 leg는 그 건만 건너뛰고 계속한다(매도 접수까지 멈추지 않게)
+                const tooLow = refPrice !== null && leg.orderPrice < belowDeviationPrice(refPrice);
+                if (!leg.ladder && !tooLow) throw e;
                 await this.event(
                   'warn',
-                  `분할 LOC 접수 실패(건너뜀): ${leg.quantity}주 @ $${leg.orderPrice} — ${e instanceof Error ? e.message : e}`,
+                  `${kind} LOC 접수 실패(건너뜀): ${leg.quantity}주 @ $${leg.orderPrice} — ${e instanceof Error ? e.message : e}`,
                   runId,
                 );
                 continue;
@@ -613,8 +617,8 @@ export class LaofusEngineService {
       .then((p) => Number(p.lastPrice))
       .catch(() => lastClose);
     const legs = computeReverseLegs(s, { firstSold: row.reverseFirstSold, refPrice, star });
-    const sellOrders = legs.sell.map((l) => ({ ...l, orderPrice: capLegPriceForDeviation(l.price, refPrice).price }));
-    const buyOrders = legs.buy.map((l) => ({ ...l, orderPrice: capLegPriceForDeviation(l.price, refPrice).price }));
+    const sellOrders = legs.sell.map((l) => ({ ...l, orderPrice: capSellPrice(l.price, refPrice).price }));
+    const buyOrders = legs.buy.map((l) => ({ ...l, orderPrice: capBuyPrice(l.price, refPrice).price }));
 
     if (!opts.live) {
       for (const l of sellOrders) log(`[dry] LOC 매도 예정: ${l.quantity}주 @ $${l.orderPrice} (${l.kind})`);
@@ -687,10 +691,10 @@ export class LaofusEngineService {
           try {
             placed = await this.toss.buyLoc(SYMBOL, String(l.quantity), String(l.orderPrice), clientOrderId);
           } catch (e) {
-            if (l.kind !== '리버스분할') throw e;
+            if (l.kind !== '리버스분할' && l.orderPrice >= belowDeviationPrice(refPrice)) throw e;
             await this.event(
               'warn',
-              `리버스 분할 LOC 접수 실패(건너뜀): ${l.quantity}주 @ $${l.orderPrice} — ${e instanceof Error ? e.message : e}`,
+              `${l.kind} LOC 접수 실패(건너뜀): ${l.quantity}주 @ $${l.orderPrice} — ${e instanceof Error ? e.message : e}`,
               runId,
             );
             continue;
@@ -721,8 +725,8 @@ export class LaofusEngineService {
   /**
    * 사이클 시작(T=0) 또는 보유수량 0 전용 — <큰수 매수> 문서 3줄정리 1번("새사이클 시작은
    * 전날종가+10%에서 LOC 매수로 시작한다")을 그대로 구현. 전일 종가(getPreviousClose()) × 1.10에
-   * 온주(정수) 수량으로 LOC 매수를 건다 — 즉시 체결되는 시장가가 아니라, 그날 종가가 이 가격
-   * 이하일 때만 체결되는 LOC. 나머지 매수(별지점/평단)와 동일하게 pending 등록 후 reconcile()이
+   * 온주(정수) 수량으로 LOC 매수를 걸고, 방법론 §5-(1) 매수표대로 그 아래 분할 매수를 1주씩 깐다 —
+   * 즉시 체결되는 시장가가 아니라, 그날 종가가 이 가격 이하일 때만 체결되는 LOC. 나머지 매수(별지점/평단)와 동일하게 pending 등록 후 reconcile()이
    * 나중에 회수한다.
    * (예전엔 즉시 시장가(MARKET) + 소수점 수량으로 처리하던 레거시 경로였는데, 문서와 안 맞아
    * 2026-09-23 실주문 실수로 발견·정정함 — 반드시 LOC + 온주로만 매수할 것. 처음엔 장중 현재가를
@@ -755,11 +759,12 @@ export class LaofusEngineService {
     // 마감 판정 때 거부당할 위험이 커진다(2026-09-23 실제 발견). 전일 종가는 하루 동안 안 바뀌는
     // 고정값이라, 토스가 실제로 비교하는 기준("전일 종가와의 괴리")과 항상 같은 기준점을 쓰게 된다.
     const refPrice = opts.injectedPrice !== null && !opts.live ? opts.injectedPrice : await this.getPreviousClose();
-    const buyPrice = round2(refPrice * 1.1);
-    const oneBuyAmount = computeIndicators({ ...s, T: 0 }).oneBuyAmount;
-    const quantity = Math.max(1, Math.floor(oneBuyAmount / buyPrice));
-    const totalAmount = round2(quantity * buyPrice);
-    const desc = `매수(사이클시작) 큰수(+10%) ${quantity}주 @ $${buyPrice} = $${totalAmount}`;
+    const legs = computeCycleStartLegs(computeIndicators({ ...s, T: 0 }).oneBuyAmount, refPrice);
+    const [main, ...ladder] = legs;
+    const totalAmount = worstCaseLocSpend(legs.map((l) => ({ orderPrice: l.price, quantity: l.quantity })));
+    const desc =
+      `매수(사이클시작) 큰수(+10%) ${main.quantity}주 @ $${main.price}` +
+      (ladder.length > 0 ? ` + 분할 1주씩 ${ladder.map((l) => `$${l.price}`).join(' / ')}` : '');
     log(`판단: ${desc} (기준가 $${refPrice})`);
 
     if (!opts.live) {
@@ -780,29 +785,50 @@ export class LaofusEngineService {
     }
 
     const usDate = buyUsDate ?? kstDate();
+    const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
     // 취소 후 같은 날 재주문 시 토스가 동일 clientOrderId 재사용을 거부하므로(idempotency-key-conflict,
     // 2026-09-23 실제 발생) 날짜 뒤에 짧은 무작위 suffix를 붙여 매 시도마다 고유하게 만든다.
-    const clientOrderId = `imu-${usDate.replaceAll('-', '')}-cyc-${randomUUID().slice(0, 6)}`;
-    const placed = await this.toss.buyLoc(SYMBOL, String(quantity), String(buyPrice), clientOrderId);
-    log(`LOC 매수 접수: ${quantity}주 @ $${buyPrice} (사이클시작 큰수매수) — ${placed.orderId}`);
-
-    const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
-    await this.pendingRepo.save({
-      orderId: placed.orderId,
-      clientOrderId,
-      symbol: SYMBOL,
-      side: 'BUY',
-      kind: '사이클시작',
-      tBefore: String(s.T),
-      tAfter: '1',
-      requestAmount: String(totalAmount),
-      requestQuantity: null,
-      cycleId: cycleRow?.id ?? 0,
-      status: 'PENDING',
-    });
+    const suffix = randomUUID().slice(0, 6);
+    let placedCount = 0;
+    // 큰수매수를 먼저 접수한다 — 회수도 id 순서라 T가 1이 된 뒤 분할 체결(T 유지)이 반영된다
+    for (const [i, leg] of legs.entries()) {
+      const kind = leg.ladder ? '분할' : '사이클시작';
+      const clientOrderId = `imu-${usDate.replaceAll('-', '')}-cyc${leg.ladder ? i : ''}-${suffix}`;
+      let placed: { orderId: string };
+      try {
+        placed = await this.toss.buyLoc(SYMBOL, String(leg.quantity), String(leg.price), clientOrderId);
+      } catch (e) {
+        if (!leg.ladder) throw e;
+        await this.event(
+          'warn',
+          `분할 LOC 접수 실패(건너뜀): ${leg.quantity}주 @ $${leg.price} — ${e instanceof Error ? e.message : e}`,
+          runId,
+        );
+        continue;
+      }
+      placedCount += 1;
+      log(`LOC 매수 접수: ${leg.quantity}주 @ $${leg.price} (${kind}) — ${placed.orderId}`);
+      await this.pendingRepo.save({
+        orderId: placed.orderId,
+        clientOrderId,
+        symbol: SYMBOL,
+        side: 'BUY',
+        kind,
+        tBefore: String(s.T),
+        tAfter: '1',
+        requestAmount: String(round2(leg.quantity * leg.price)),
+        requestQuantity: null,
+        cycleId: cycleRow?.id ?? 0,
+        status: 'PENDING',
+      });
+    }
     await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
-    await this.event('info', `LOC 매수 접수 — 마감 시점 자동 판정, 다음날 개장 후 회수 (${desc})`, runId);
-    lines.push('LOC 매수 접수(사이클시작)');
+    await this.event(
+      'info',
+      `LOC 매수 ${placedCount}건 접수 — 마감 시점 자동 판정, 다음날 개장 후 회수 (${desc})`,
+      runId,
+    );
+    lines.push(`LOC 매수 ${placedCount}건 접수(사이클시작)`);
     return lines;
   }
 

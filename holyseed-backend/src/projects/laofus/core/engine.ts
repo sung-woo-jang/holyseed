@@ -163,12 +163,32 @@ export function computeBuyLocLegs(s: ImuState, refPrice?: number): BuyLocLeg[] {
   if (ind.oneBuyAmount <= 0) return legs;
   const lowerBound = refPrice !== undefined ? round2(refPrice * (1 - MAX_PRICE_DEVIATION_PCT / 100)) : 0;
   const baseQty = legs.reduce((a, l) => a + l.quantity, 0);
+  return [...legs, ...ladderLegs(ind.oneBuyAmount, baseQty, lowerBound)];
+}
+
+/** 분할 사다리 — (기본 수량 + k)번째 주를 매수금 ÷ 그 주 수 가격에 1주씩. lowerBound 아래 단은 걸지 않는다 */
+function ladderLegs(amount: number, baseQty: number, lowerBound: number): BuyLocLeg[] {
+  const legs: BuyLocLeg[] = [];
   for (let k = baseQty + 1; k <= baseQty + LADDER_STEPS; k++) {
-    const price = round2(ind.oneBuyAmount / k);
+    const price = round2(amount / k);
     if (price < 0.01 || price < lowerBound) break;
     legs.push({ price, quantity: 1, halfStep: false, ladder: true });
   }
   return legs;
+}
+
+/** 사이클 첫 매수의 큰수 — 전일 종가 +10% (<큰수 매수> 3줄정리 1번) */
+const CYCLE_START_MARKUP = 1.1;
+
+/**
+ * 사이클 첫 매수(방법론 §5-(1) 매수표) — 큰수(전일 종가 +10%)에 1회매수금만큼, 그 아래로 분할 매수 1주씩.
+ * 첫 항목이 큰수매수다. 전일 종가 −20% 아래 단은 증권사가 거부할 수 있어 뺀다.
+ */
+export function computeCycleStartLegs(oneBuyAmount: number, prevClose: number): BuyLocLeg[] {
+  const price = round2(prevClose * CYCLE_START_MARKUP);
+  const quantity = Math.max(1, Math.floor(oneBuyAmount / price));
+  const lowerBound = round2(prevClose * (1 - MAX_PRICE_DEVIATION_PCT / 100));
+  return [{ price, quantity, halfStep: false, ladder: false }, ...ladderLegs(oneBuyAmount, quantity, lowerBound)];
 }
 
 /**
@@ -261,14 +281,27 @@ export function applyFill(
  */
 const MAX_PRICE_DEVIATION_PCT = 20;
 
-export function capLegPriceForDeviation(
+/** 매수가 보정 — 기준가 +20%로 내리기만 한다. 올리면 별지점보다 비싸게 살 수 있다 */
+export function capBuyPrice(
   legPrice: number,
   refPrice: number,
   maxDeviationPct: number = MAX_PRICE_DEVIATION_PCT,
 ): { price: number; capped: boolean } {
   const upper = round2(refPrice * (1 + maxDeviationPct / 100));
-  const lower = round2(refPrice * (1 - maxDeviationPct / 100));
-  if (legPrice > upper) return { price: upper, capped: true };
-  if (legPrice < lower) return { price: lower, capped: true };
-  return { price: legPrice, capped: false };
+  return legPrice > upper ? { price: upper, capped: true } : { price: legPrice, capped: false };
+}
+
+/** 매도가 보정 — 기준가 −20%로 올리기만 한다. 내리면 별지점보다 싸게 팔 수 있다(높은 매도가는 토스가 받아 준다) */
+export function capSellPrice(
+  legPrice: number,
+  refPrice: number,
+  maxDeviationPct: number = MAX_PRICE_DEVIATION_PCT,
+): { price: number; capped: boolean } {
+  const lower = belowDeviationPrice(refPrice, maxDeviationPct);
+  return legPrice < lower ? { price: lower, capped: true } : { price: legPrice, capped: false };
+}
+
+/** 이 값보다 낮은 주문가는 기준가와 너무 멀어 증권사가 거부할 수 있다 */
+export function belowDeviationPrice(refPrice: number, maxDeviationPct: number = MAX_PRICE_DEVIATION_PCT): number {
+  return round2(refPrice * (1 - maxDeviationPct / 100));
 }

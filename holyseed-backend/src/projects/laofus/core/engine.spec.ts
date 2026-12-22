@@ -1,33 +1,50 @@
 import {
   applyFill,
-  capLegPriceForDeviation,
+  capBuyPrice,
+  capSellPrice,
   computeBuyLocLegs,
+  computeCycleStartLegs,
   sortForReconcile,
   tAfterFullSell,
   worstCaseLocSpend,
   ImuState,
 } from './engine';
 
-describe('capLegPriceForDeviation', () => {
-  it('기준가 대비 허용범위 안이면 그대로 통과', () => {
-    const r = capLegPriceForDeviation(105, 100, 20);
-    expect(r).toEqual({ price: 105, capped: false });
+describe('가격 괴리 보정', () => {
+  it('매수가는 기준가 +20%로 내리기만 한다', () => {
+    expect(capBuyPrice(105, 100)).toEqual({ price: 105, capped: false });
+    expect(capBuyPrice(121.82, 101)).toEqual({ price: 121.2, capped: true });
+    // 별지점이 현재가보다 한참 낮아도 올리지 않는다 — 올리면 별지점보다 비싸게 산다
+    expect(capBuyPrice(84.48, 115)).toEqual({ price: 84.48, capped: false });
   });
 
-  it('기준가보다 너무 높으면 상한으로 클램프', () => {
-    // 평단 leg가 급락 후에도 고정돼 있던 실제 사례(2026-09-15) 재현: 평단 $121.82, 현재가 $101대
-    const r = capLegPriceForDeviation(121.82, 101, 20);
-    expect(r).toEqual({ price: 121.2, capped: true });
+  it('매도가는 기준가 −20%로 올리기만 한다', () => {
+    expect(capSellPrice(70, 100)).toEqual({ price: 80, capped: true });
+    // 별지점이 현재가보다 한참 높아도 내리지 않는다 — 내리면 별지점보다 싸게 판다
+    expect(capSellPrice(50, 39.65)).toEqual({ price: 50, capped: false });
+  });
+});
+
+describe('computeCycleStartLegs — 방법론 첫 매수표', () => {
+  // 문서 큰수 51.44 = 전일 종가 46.76 × 1.1
+  const legs = computeCycleStartLegs(617.89, 46.764);
+
+  it('큰수 12주 + 분할 1주씩', () => {
+    expect(legs[0]).toMatchObject({ price: 51.44, quantity: 12, ladder: false });
+    const doc = [47.53, 44.13, 41.19, 38.61];
+    legs.slice(1).forEach((l, i) => {
+      expect(l.quantity).toBe(1);
+      expect(Math.abs(l.price - doc[i])).toBeLessThanOrEqual(0.011);
+    });
   });
 
-  it('기준가보다 너무 낮으면 하한으로 클램프', () => {
-    const r = capLegPriceForDeviation(70, 100, 20);
-    expect(r).toEqual({ price: 80, capped: true });
+  it('종가 44면 14주(문서 예시), 전일 종가 −20% 아래 단은 걸지 않는다', () => {
+    expect(legs.reduce((a, l) => a + (l.price >= 44 ? l.quantity : 0), 0)).toBe(14);
+    expect(Math.min(...legs.map((l) => l.price))).toBeGreaterThanOrEqual(37.41);
   });
 
-  it('임계값을 지정하면 그 값을 사용', () => {
-    const r = capLegPriceForDeviation(115, 100, 10);
-    expect(r).toEqual({ price: 110, capped: true });
+  it('1회매수금으로 1주도 못 사면 큰수 1주는 건다', () => {
+    expect(computeCycleStartLegs(50, 100)[0]).toMatchObject({ price: 110, quantity: 1 });
   });
 });
 

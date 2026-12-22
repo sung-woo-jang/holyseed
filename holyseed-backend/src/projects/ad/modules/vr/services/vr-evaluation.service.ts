@@ -11,7 +11,7 @@ export interface EvaluationPrice {
 
 const CANDLE_TTL_MS = 5 * 60_000;
 
-/** 실력공식의 마지막 평가금(E)에 쓸 TQQQ 가격 — 사이클이 끝난 뒤 갱신하면 종료일 종가, 아직이면 현재가 */
+/** 실력공식의 마지막 평가금(E)에 쓸 TQQQ 가격 — 종료일 종가가 확정됐으면 종가, 아직이면 현재가(미리보기용) */
 @Injectable()
 export class VrEvaluationService {
   private candleCache: { closes: Map<string, number>; at: number } | null = null;
@@ -21,9 +21,8 @@ export class VrEvaluationService {
     private readonly hub: TossPriceHubService,
   ) {}
 
-  async resolvePrice(cycleEndDate: string, todayKst = kstToday()): Promise<EvaluationPrice> {
-    // 종료일 당일·다음 날(KST)은 미국 장이 막 끝났거나 진행 중이라 일봉이 확정 전일 수 있어 현재가로 본다
-    if (daysBetween(cycleEndDate, todayKst) >= 2) {
+  async resolvePrice(cycleEndDate: string, now: Date = new Date()): Promise<EvaluationPrice> {
+    if (now.getTime() >= closeConfirmedAt(cycleEndDate)) {
       const close = await this.closeOnOrBefore(cycleEndDate);
       if (close) return { price: close.price, date: close.date, source: 'CLOSE' };
     }
@@ -46,10 +45,7 @@ export class VrEvaluationService {
   }
 }
 
-function kstToday(): string {
-  return new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
-}
-
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+/** 종료일 종가 확정 시각 — 다음 날 KST 10:00. 여름·겨울 모두 그날 애프터마켓이 끝난 뒤다 */
+function closeConfirmedAt(endDate: string): number {
+  return Date.parse(`${endDate}T10:00:00+09:00`) + 86_400_000;
 }

@@ -86,6 +86,15 @@ describe('같은 날 매수 병합', () => {
     });
   });
 
+  it('사이클 첫 매수 + 분할은 사이클시작 한 줄로 합친다', () => {
+    const out = mergeSameDayBuys([
+      mk(1, 1, { kind: '사이클시작', tBefore: '0', tAfter: '1', quantity: '7', amount: '308' }),
+      mk(2, 2, { kind: '분할', tBefore: '1', tAfter: '1', amount: '44' }),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ kind: '사이클시작', quantity: '8', tBefore: '0', tAfter: '1' });
+  });
+
   it('절반+절반은 전액 1건으로 합친다', () => {
     const out = mergeSameDayBuys([
       mk(1, 1, { kind: '절반', tBefore: '9.3750', tAfter: '9.8750' }),

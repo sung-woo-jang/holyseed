@@ -36,6 +36,16 @@ export interface NextV {
 }
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
+interface FillState {
+  pool: number;
+  quantity: number;
+  avgPrice: number;
+}
+
+function stateAfter(f: VrFill): FillState {
+  return { pool: f.poolAfter, quantity: f.qtyAfter, avgPrice: f.avgPriceAfter };
+}
+
 @Injectable()
 export class VrService {
   constructor(
@@ -145,6 +155,9 @@ export class VrService {
       .addOrderBy('f.id', 'DESC')
       .getOne();
 
+    // 이미 기록된 체결보다 이른 날짜면(늦은 V 갱신의 적립금 등) 중간에 끼워 뒤 체결의 스냅샷까지 다시 계산한다
+    if (lastFill && dto.fillDate < lastFill.fillDate) return this.insertPastFill(dto, currentCycle.cycleNo);
+
     const snapshot = this.applyFill(
       {
         pool: lastFill?.poolAfter ?? currentCycle.poolStart,
@@ -166,10 +179,27 @@ export class VrService {
     return this.fillRepo.save(fill);
   }
 
-  private applyFill(
-    prev: { pool: number; quantity: number; avgPrice: number },
-    fill: { kind: VrFillKind; price: number; quantity: number },
-  ) {
+  /** 과거 날짜 체결 추가 — 계산이 모두 끝난 뒤 한 번에 저장하므로 중간에 실패하면 아무것도 바뀌지 않는다 */
+  private async insertPastFill(dto: CreateFillDto, cycleNo: number): Promise<VrFill> {
+    const fills = await this.findFillsAsc();
+    const at = fills.filter((f) => f.fillDate <= dto.fillDate).length;
+    const prev = fills[at - 1];
+    const later = fills.slice(at);
+    const fill = this.fillRepo.create({
+      fillDate: dto.fillDate,
+      kind: dto.kind,
+      price: dto.price,
+      quantity: dto.quantity,
+      note: dto.note ?? null,
+      cycleNo,
+    });
+    this.replay(prev ? stateAfter(prev) : await this.openingState(), [fill, ...later]);
+    // 배열 저장은 한 트랜잭션으로 처리된다
+    await this.fillRepo.save([fill, ...later]);
+    return fill;
+  }
+
+  private applyFill(prev: FillState, fill: { kind: VrFillKind; price: number; quantity: number }) {
     // 적립금: Pool만 증가, 수량/평단 유지
     if (fill.kind === VrFillKind.DEPOSIT) {
       const deposit = round2(fill.price);
@@ -222,21 +252,27 @@ export class VrService {
 
   /** 전체 체결을 날짜순 재적용해 스냅샷 재계산 */
   private async recalcSnapshots(): Promise<void> {
-    const fills = await this.fillRepo
-      .createQueryBuilder('f')
-      .orderBy('f.fill_date', 'ASC')
-      .addOrderBy('f.id', 'ASC')
-      .getMany();
-
-    const firstCycle = await this.cycleRepo.findOne({ where: {}, order: { cycleNo: 'ASC' } });
-    let state = { pool: firstCycle?.poolStart ?? 0, quantity: 0, avgPrice: 0 };
-
-    for (const fill of fills) {
-      const snapshot = this.applyFill(state, fill);
-      Object.assign(fill, snapshot);
-      state = { pool: snapshot.poolAfter, quantity: snapshot.qtyAfter, avgPrice: snapshot.avgPriceAfter };
-    }
+    const fills = await this.findFillsAsc();
+    this.replay(await this.openingState(), fills);
     await this.fillRepo.save(fills);
+  }
+
+  private findFillsAsc(): Promise<VrFill[]> {
+    return this.fillRepo.createQueryBuilder('f').orderBy('f.fill_date', 'ASC').addOrderBy('f.id', 'ASC').getMany();
+  }
+
+  private async openingState(): Promise<FillState> {
+    const firstCycle = await this.cycleRepo.findOne({ where: {}, order: { cycleNo: 'ASC' } });
+    return { pool: firstCycle?.poolStart ?? 0, quantity: 0, avgPrice: 0 };
+  }
+
+  /** 날짜순 체결에 스냅샷을 차례로 채운다 (저장은 하지 않음) */
+  private replay(start: FillState, fills: VrFill[]): void {
+    let state = start;
+    for (const fill of fills) {
+      Object.assign(fill, this.applyFill(state, fill));
+      state = stateAfter(fill);
+    }
   }
 
   // ==================== Cycles ====================
@@ -363,6 +399,11 @@ export class VrService {
 
     // 평가금(E)을 못 구하면 아무것도 바꾸지 않고 중단 — 기본공식으로 몰래 대체하지 않는다
     const next = await this.calcNextV(current, state, settings, deposit, dto.lastEvaluation);
+    if (next.eSource === 'AUTO' && next.priceSource !== 'CLOSE') {
+      throw new BadRequestException(
+        `사이클 종료일(${current.endDate}) 종가가 아직 확정되지 않았어요. 종료 다음 날 오전 10시 이후에 다시 해 주세요.`,
+      );
+    }
     const v2 = next.v2;
 
     current.poolEnd = state.pool;

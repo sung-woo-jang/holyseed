@@ -49,7 +49,7 @@ holyseed/
 - 수동 재기동은 `cd holyseed-backend` 안에서 `yarn workspace @holyseed/backend build && pm2 delete laofus-backend && pm2 start ecosystem.local.config.js --only laofus-backend`. 단순 `pm2 restart`는 캐시된 옛 env를 재사용해 LIVE가 조용히 꺼질 수 있고(2026-07-23 발생), 저장소 루트에서 실행하면 start가 실패해 엔진이 내려간다.
 - 완료 기준: `curl localhost:8001/health` 200, `pm2 env <id>`에서 `LAOFUS_LIVE`·`LAOFUS_SCHEDULER`가 `true`.
 - 잔금은 `laofus.engine_state.cash` 기준(계좌 예수금 아님). 계좌와 DB 보유수량이 다르면 엔진이 주문을 멈춘다.
-- 앱 운영 화면(2026-12-07): 무한매수 개요 [운영 ›]에서 일시정지/재개·사이클 종료·새 사이클·지금 실행. `/api/laofus/ops/*`(소유자 전용, `services/ops.service.ts`)가 미리보기(계좌 점검) → 확인 → 실행 순으로 돌고 실행 때 다시 점검한다. 일시정지 = `engine_state.paused`(체결 회수만). 새 사이클 최소 원금 = SOXL 현재가 × 48, 예수금 − 원금이 VR Pool보다 작으면 거부. VR은 앱 "지금 실행"이 없다(예약 실행 + V 갱신만).
+- 앱 운영 화면(2026-12-07): 무한매수 개요 [운영 ›]에서 일시정지/재개·사이클 종료·새 사이클·지금 실행. `/api/laofus/ops/*`(소유자 전용, `services/ops.service.ts`)가 미리보기(계좌 점검) → 확인 → 실행 순으로 돌고 실행 때 다시 점검한다. 일시정지 = `engine_state.paused`(체결 회수만). 새 사이클 최소 원금 = SOXL 현재가 × 48, 예수금 − 원금이 VR Pool보다 작으면 거부. VR은 앱 "지금 실행"이 없다(예약 실행 + V 갱신만). V 갱신은 종료일 종가가 확정되는 종료 다음 날 KST 10:00부터 된다.
 - 리버스모드(2026-12-21, `core/reverse.ts`): T>19 소진 시 엔진이 `engine_state.mode_prompt='enter-reverse'`를 남기고 주문을 멈춘다. 앱 운영 [모드 전환 확인]으로 `mode='reverse'`가 되면 첫날 보유÷10을 기준가×0.8 LOC로 매도(토스에 장마감 시장가가 없어 대용), 이후 직전 5거래일 종가 평균 별지점 LOC로 ÷10 매도 + 잔금÷4 쿼터매수. 직전 종가 > 평단×0.8이면 `exit-reverse`로 다시 멈추고 확인 후 일반모드(T 유지). 끝낸 사이클은 [사이클 이어가기]로 T·보유·평단 그대로 잔금만 다시 넣어 연다.
 - 실제 사이클 적용·실주문 버튼은 사용자가 앱에서 직접 누른다.
 - 방법론·운용 규칙: `docs/laofus/README.md`. 시드: `yarn laofus:seed`.

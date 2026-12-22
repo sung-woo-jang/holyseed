@@ -40,7 +40,7 @@ export interface ForecastZone {
   cycleDone: boolean;
 }
 
-/** 엔진이 매수 주문가를 현재가에서 이만큼까지만 띄운다 (백엔드 core/engine.ts MAX_PRICE_DEVIATION_PCT) */
+/** 엔진이 매수 주문가를 현재가보다 이만큼까지만 높게 건다 (백엔드 core/engine.ts MAX_PRICE_DEVIATION_PCT) */
 const MAX_DEVIATION = 0.2;
 
 function round4(v: number): number {
@@ -81,14 +81,13 @@ export function forecastSource(
   if (price === null) return { status: 'none', reason: '현재가를 불러오지 못했어요' };
 
   const upper = round2(price * (1 + MAX_DEVIATION));
-  const lower = round2(price * (1 - MAX_DEVIATION));
   const orders: ForecastOrder[] = [
     ...computeBuyLocLegs(s, price).map((l, i) => ({
       id: `b${i}`,
       side: 'BUY' as const,
       kind: l.ladder ? '분할' : l.halfStep ? '절반' : '전액',
       quantity: l.quantity,
-      price: Math.min(upper, Math.max(lower, round2(l.price))),
+      price: Math.min(upper, round2(l.price)),
       tAfter: null,
     })),
     ...computeSellLocLegs(s).map((l, i) => ({ id: `s${i}`, side: 'SELL' as const, kind: l.kind, quantity: l.quantity, price: l.price, tAfter: null })),

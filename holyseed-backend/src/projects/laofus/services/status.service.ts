@@ -40,9 +40,9 @@ export interface AssetTrendPoint {
  * (한 날에 별지점/평단 2-leg가 둘 다 체결되거나, 분할 사다리 leg가 같이 체결되면 trades엔 행이 여러 개
  * 생기지만 T는 하루치(+1)라서, 사이클 상세 화면엔 같은 날짜가 N차로 쪼개져 보이던 문제)
  * 합친 행은 수량·금액 합계, 가격은 가중평균, T는 첫 행 tBefore → 마지막 행 tAfter, 나머지 최종 상태는 마지막 행 기준.
- * 종류는 절반 체결만으로 T가 +1에 못 미치면 '절반', 그 외엔 '전액'.
+ * 종류는 사이클 첫 매수면 '사이클시작', 절반 체결만으로 T가 +1에 못 미치면 '절반', 그 외엔 '전액'.
  */
-const MERGEABLE_BUY_KINDS = ['절반', '전액', '분할'];
+const MERGEABLE_BUY_KINDS = ['사이클시작', '절반', '전액', '분할'];
 
 export function mergeSameDayBuys(trades: LaofusTrade[]): LaofusTrade[] {
   const sorted = [...trades].sort((a, b) => a.seq - b.seq);
@@ -63,7 +63,7 @@ export function mergeSameDayBuys(trades: LaofusTrade[]): LaofusTrade[] {
     const amount = group.reduce((sum, g) => sum + Number(g.amount), 0);
     merged.push({
       ...last, // avgAfter/qtyAfter/cashAfter/tAfter 등 최종 상태는 마지막 체결 기준
-      kind: halfOnly ? '절반' : '전액',
+      kind: group[0].kind === '사이클시작' ? '사이클시작' : halfOnly ? '절반' : '전액',
       quantity: String(quantity),
       amount: String(Math.round(amount * 100) / 100),
       price: String(Math.round((amount / quantity) * 10000) / 10000),

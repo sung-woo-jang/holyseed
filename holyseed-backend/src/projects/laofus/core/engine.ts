@@ -206,6 +206,29 @@ export function computeSellLocLegs(s: ImuState): SellLocLeg[] {
   return legs;
 }
 
+/**
+ * 전량매도(보유 3/4 지정가) 체결 후 T — 방법론 §2-(4): 지정가매도 후엔 T×0.25에서 이어간다.
+ * 일부만 체결된 채 만료되면 체결 비율만큼만 줄인다(문서에 없는 경우라 비례로 정함).
+ */
+export function tAfterFullSell(T: number, filledQty: number, orderedQty: number): number {
+  const ratio = orderedQty > 0 ? Math.min(filledQty / orderedQty, 1) : 1;
+  return round4(T * (1 - 0.75 * ratio));
+}
+
+/**
+ * 회수 순서 — 전량매도는 장중, LOC는 종가에 체결되므로 같은 날 주문 중 전량매도를 먼저 반영한다.
+ * 그 외는 접수(id) 순서. 날짜는 clientOrderId(imu-YYYYMMDD-…)에서 읽는다.
+ */
+export function sortForReconcile<T extends { id: number; clientOrderId: string; kind: string }>(pendings: T[]): T[] {
+  const day = (p: T) => /^imu-(\d{8})-/.exec(p.clientOrderId)?.[1] ?? '';
+  const rank = (p: T) => (p.kind === '전량매도' ? 0 : 1);
+  return [...pendings].sort((a, b) => {
+    const da = day(a);
+    const db = day(b);
+    return da && da === db ? rank(a) - rank(b) || a.id - b.id : a.id - b.id;
+  });
+}
+
 export function applyFill(
   s: ImuState,
   d: Decision,
@@ -219,7 +242,8 @@ export function applyFill(
   if (d.action === 'SELL') {
     const newQty = round6(s.quantity - fill.quantity);
     const cycleDone = newQty <= 0.000001;
-    return { ...s, quantity: cycleDone ? 0 : newQty, cash: round2(s.cash + fill.amount), T: cycleDone ? 0 : d.tAfter };
+    // 1주 미만 자투리만 남으면 팔 수 있는 물량이 없으므로 T는 0으로 돌린다
+    return { ...s, quantity: cycleDone ? 0 : newQty, cash: round2(s.cash + fill.amount), T: newQty < 1 ? 0 : d.tAfter };
   }
   return s;
 }

@@ -109,7 +109,7 @@ function tAfterFill(o: ForecastOrder, T: number): number {
     case '쿼터매도':
       return round4(T * 0.75);
     case '전량매도':
-      return 0;
+      return round4(T * 0.25);
     case '리버스첫매도':
     case '리버스매도':
       return round4(T * 0.9);

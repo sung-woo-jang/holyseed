@@ -190,7 +190,7 @@ export function applyFill(s: ImuState, d: Decision, fill: { quantity: number; pr
   if (d.action === 'SELL') {
     const newQty = round6(s.quantity - fill.quantity);
     const cycleDone = newQty <= 0.000001;
-    return { ...s, quantity: cycleDone ? 0 : newQty, cash: round2(s.cash + fill.amount), T: cycleDone ? 0 : d.tAfter };
+    return { ...s, quantity: cycleDone ? 0 : newQty, cash: round2(s.cash + fill.amount), T: newQty < 1 ? 0 : d.tAfter };
   }
   return s;
 }

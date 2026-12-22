@@ -11,6 +11,8 @@ import {
   computeSellLocLegs,
   round2,
   round4,
+  sortForReconcile,
+  tAfterFullSell,
   worstCaseLocSpend,
   Decision,
   ImuState,
@@ -119,6 +121,9 @@ export class LaofusEngineService {
       tAfter = s.T;
     } else if (decisionIn.action === 'SELL' && decisionIn.kind === '쿼터매도') {
       tAfter = round4(s.T * 0.75);
+    } else if (decisionIn.action === 'SELL' && decisionIn.kind === '전량매도') {
+      // 쿼터 물량이 남으면 사이클을 이어간다(보유 0이면 applyFill이 T=0)
+      tAfter = tAfterFullSell(s.T, Number(filled.execution.filledQuantity), decisionIn.quantity);
     } else if (isReverseKind(decisionIn.kind)) {
       // 리버스: 체결 시점 T 기준(매도 ×0.9, 쿼터매수 T+(20−T)×0.25, 분할 그대로)
       tAfter = reverseTAfterFill(decisionIn.kind, s.T);
@@ -224,7 +229,9 @@ export class LaofusEngineService {
   }
 
   private async reconcile(runId: string | null, log: (m: string) => void): Promise<number> {
-    const pendings = await this.pendingRepo.find({ where: { status: 'PENDING' }, order: { id: 'ASC' } });
+    const pendings = sortForReconcile(
+      await this.pendingRepo.find({ where: { status: 'PENDING' }, order: { id: 'ASC' } }),
+    );
     let remaining = 0;
     for (const p of pendings) {
       try {
@@ -515,7 +522,7 @@ export class LaofusEngineService {
               side: 'SELL',
               kind: leg.kind,
               tBefore: String(s.T),
-              tAfter: String(leg.kind === '쿼터매도' ? round4(s.T * 0.75) : 0),
+              tAfter: String(round4(s.T * (leg.kind === '쿼터매도' ? 0.75 : 0.25))),
               requestAmount: null,
               requestQuantity: String(leg.quantity),
               cycleId: cycleRow?.id ?? 0,

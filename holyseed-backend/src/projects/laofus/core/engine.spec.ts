@@ -1,4 +1,12 @@
-import { capLegPriceForDeviation, computeBuyLocLegs, worstCaseLocSpend, ImuState } from './engine';
+import {
+  applyFill,
+  capLegPriceForDeviation,
+  computeBuyLocLegs,
+  sortForReconcile,
+  tAfterFullSell,
+  worstCaseLocSpend,
+  ImuState,
+} from './engine';
 
 describe('capLegPriceForDeviation', () => {
   it('기준가 대비 허용범위 안이면 그대로 통과', () => {
@@ -114,5 +122,64 @@ describe('worstCaseLocSpend', () => {
         { orderPrice: 70, quantity: 2 },
       ]),
     ).toBe(210);
+  });
+});
+
+describe('전량매도(3/4) 체결 — 쿼터 물량이 남으면 사이클을 이어간다', () => {
+  const s: ImuState = { cycle: 2, T: 17.875, quantity: 59, avgPrice: 100.2792, cash: 1116.86, principal: 7000 };
+  const fullSell = (from: ImuState, filled = 45) =>
+    applyFill(
+      from,
+      { action: 'SELL', quantity: 45, kind: '전량매도', tAfter: tAfterFullSell(from.T, filled, 45) },
+      { quantity: filled, price: 120.34, amount: filled * 120.34 },
+    );
+
+  it('전량매도만 체결되면 T×0.25, 14주로 계속', () => {
+    const r = fullSell(s);
+    expect(r).toMatchObject({ T: 4.4688, quantity: 14, avgPrice: 100.2792, cash: 6532.16 });
+  });
+
+  it('이어서 1회치 LOC 매수가 체결되면 ×0.25 + 1, 평단은 남은 14주 기준', () => {
+    const a = fullSell(s);
+    const r = applyFill(
+      a,
+      { action: 'BUY', amountUsd: 320, kind: '전액', tAfter: a.T + 1 },
+      { quantity: 4, price: 80, amount: 320 },
+    );
+    expect(r.T).toBeCloseTo(5.4688, 4);
+    expect(r.quantity).toBe(18);
+    expect(r.avgPrice).toBeCloseTo((100.2792 * 14 + 320) / 18, 3);
+  });
+
+  it('쿼터매도까지 체결되면 보유 0, T 0', () => {
+    const a = fullSell(s);
+    const r = applyFill(
+      a,
+      { action: 'SELL', quantity: 14, kind: '쿼터매도', tAfter: a.T * 0.75 },
+      { quantity: 14, price: 121, amount: 1694 },
+    );
+    expect(r).toMatchObject({ T: 0, quantity: 0 });
+  });
+
+  it('일부만 체결되면 체결 비율만큼 T를 줄인다', () => {
+    expect(tAfterFullSell(16, 15, 45)).toBe(12);
+    expect(fullSell(s, 15).quantity).toBe(44);
+  });
+
+  it('1주 미만 자투리만 남으면 T 0, 수량은 유지', () => {
+    expect(fullSell({ ...s, quantity: 45.5 })).toMatchObject({ T: 0, quantity: 0.5 });
+  });
+});
+
+describe('sortForReconcile', () => {
+  it('같은 날은 전량매도 먼저, 날짜가 다르면 접수 순서', () => {
+    const rows = [
+      { id: 1, clientOrderId: 'imu-20261221-b1', kind: '전액' },
+      { id: 2, clientOrderId: 'imu-20261222-b1', kind: '전액' },
+      { id: 3, clientOrderId: 'imu-20261222-b2', kind: '분할' },
+      { id: 4, clientOrderId: 'imu-20261222-s1', kind: '쿼터매도' },
+      { id: 5, clientOrderId: 'imu-20261222-s2', kind: '전량매도' },
+    ];
+    expect(sortForReconcile(rows).map((r) => r.id)).toEqual([1, 5, 2, 3, 4]);
   });
 });

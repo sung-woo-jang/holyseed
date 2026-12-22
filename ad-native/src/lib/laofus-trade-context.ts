@@ -314,7 +314,18 @@ export function whyLines(c: ContextInput): WhySegment[][] {
 
   if (t.side === 'SELL') {
     const full = t.kind === '전량매도';
-    if (era === 'LOC') {
+    const left = n(t.qtyAfter);
+    // 전량매도(3/4)만 체결돼 쿼터 물량이 남은 경우 — 사이클이 이어진다
+    const continued = full && left >= 1 && ta > 0;
+    if (continued) {
+      lines.push([
+        p('전량매도선 '),
+        b(usd(levels.full)),
+        p('에 걸어둔 지정가(보유 3/4)가 체결, T '),
+        b(`${tb} → ${ta}`),
+        p(` — ${left}주가 남았습니다.`),
+      ]);
+    } else if (era === 'LOC') {
       lines.push(
         full
           ? [p('전량매도선 '), b(usd(levels.full)), p('에 걸어둔 지정가가 체결 → 남은 물량을 전부 매도, T → '), b('0'), p(' (사이클 종료)')]
@@ -327,8 +338,7 @@ export function whyLines(c: ContextInput): WhySegment[][] {
           : [p('판단 시각 가격 '), b(usd(n(t.price))), p('가 별지점 이상 → '), b('쿼터매도'), p('(보유 1/4), T '), b(`${tb} → ${ta}`), p(' (×0.75)')],
       );
     }
-    const left = n(t.qtyAfter);
-    if (full && left > 0.0001) lines.push([p(`남은 ${left.toFixed(3)}주는 강제로 팔지 않고 다음 사이클로 이월합니다.`)]);
+    if (full && !continued && left > 0.0001) lines.push([p(`남은 ${left.toFixed(3)}주는 강제로 팔지 않고 다음 사이클로 이월합니다.`)]);
   } else if (era === 'LOC') {
     const filled = orders.filter((o) => o.title.startsWith('매수') && o.outcome === '체결').length;
     const refused = orders.filter((o) => o.title.startsWith('매수') && o.outcome === '거부').length;

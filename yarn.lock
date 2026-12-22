@@ -554,10 +554,6 @@
     yahoo-finance2 "^3.14.1"
     zod "^3.25.76"
 
-"@holyseed/laofus-core@file:/Users/jangseong-u/project/holyseed/packages/laofus-core":
-  version "0.0.1"
-  resolved "file:packages/laofus-core"
-
 "@holyseed/shared-types@*", "@holyseed/shared-types@file:/Users/jangseong-u/project/holyseed/packages/shared-types":
   version "0.0.1"
   resolved "file:packages/shared-types"
@@ -567,10 +563,6 @@
   resolved "file:packages/shared-utils"
   dependencies:
     date-fns "^4.1.0"
-
-"@holyseed/vr-core@file:/Users/jangseong-u/project/holyseed/packages/vr-core":
-  version "0.0.1"
-  resolved "file:packages/vr-core"
 
 "@hono/node-server@^1.19.9":
   version "1.19.14"

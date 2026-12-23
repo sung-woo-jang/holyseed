@@ -249,29 +249,50 @@ export function sortForReconcile<T extends { id: number; clientOrderId: string; 
   });
 }
 
-/** 다시 건 주문의 clientOrderId 꼬리표 — 한 주문은 한 번만 다시 건다 */
-export const REPLACED_SUFFIX = '-r';
+/** 다시 건 주문의 clientOrderId 꼬리표 — 첫 번째 `-r`, 두 번째부터 `-r2`, `-r3` … */
+const REPLACED_SUFFIX = /-r(\d*)$/;
+
+export interface ReplaceTarget<T> {
+  /** 그날 처음 낸 주문 — 다시 걸 가격의 기준 */
+  original: T;
+  /** 마지막으로 낸 주문(취소됨) */
+  last: T;
+  /** 다시 걸 때 쓸 clientOrderId */
+  clientOrderId: string;
+}
 
 /**
- * 그날(usDate) 낸 매수 중 체결 없이 취소돼 다시 걸어야 하는 것.
- * 접수 뒤 급락하면 주문가가 시세보다 너무 높아져 증권사가 LOC 매수를 취소한다(2026-12-22 실제 발생).
+ * 그날(usDate) 낸 주문 중 체결 없이 취소돼 다시 걸어야 하는 것 — 다시 건 주문이 또 취소되면 그것도 포함한다.
+ * 접수 뒤 가격이 크게 움직이면 주문가가 시세와 너무 멀어져 증권사가 LOC를 취소한다(2026-12-22 실제 발생).
  */
-export function canceledBuysToReplace<T extends { id: number; clientOrderId: string; side: string; status: string }>(
+export function canceledOrdersToReplace<T extends { id: number; clientOrderId: string; status: string }>(
   rows: T[],
   usDate: string,
-): T[] {
+): ReplaceTarget<T>[] {
   const prefix = `imu-${usDate.replaceAll('-', '')}-`;
-  const ids = new Set(rows.map((r) => r.clientOrderId));
-  return rows
-    .filter(
-      (r) =>
-        r.side === 'BUY' &&
-        r.status === 'FAILED' &&
-        r.clientOrderId.startsWith(prefix) &&
-        !r.clientOrderId.endsWith(REPLACED_SUFFIX) &&
-        !ids.has(r.clientOrderId + REPLACED_SUFFIX),
-    )
-    .sort((a, b) => a.id - b.id);
+  const groups = new Map<string, T[]>();
+  for (const r of [...rows].sort((a, b) => a.id - b.id)) {
+    if (!r.clientOrderId.startsWith(prefix)) continue;
+    const root = r.clientOrderId.replace(REPLACED_SUFFIX, '');
+    groups.set(root, [...(groups.get(root) ?? []), r]);
+  }
+  const targets: ReplaceTarget<T>[] = [];
+  for (const [root, group] of groups) {
+    const last = group[group.length - 1]!;
+    if (last.status !== 'FAILED') continue;
+    const attempt = Math.max(
+      ...group.map((r) => {
+        const m = REPLACED_SUFFIX.exec(r.clientOrderId);
+        return m ? Number(m[1] || 1) : 0;
+      }),
+    );
+    targets.push({
+      original: group.find((r) => r.clientOrderId === root) ?? group[0]!,
+      last,
+      clientOrderId: `${root}-r${attempt === 0 ? '' : attempt + 1}`,
+    });
+  }
+  return targets.sort((a, b) => a.last.id - b.last.id);
 }
 
 export function applyFill(

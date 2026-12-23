@@ -1,5 +1,8 @@
 import { CronJob } from 'cron';
-import { DEFAULT_LEGS_CRON_ET, kstSlot, LEGS_CRON_TIME_ZONE } from './scheduler.service';
+import { Test } from '@nestjs/testing';
+import { ScheduleModule, SchedulerRegistry } from '@nestjs/schedule';
+import { LaofusEngineService } from './engine.service';
+import { DEFAULT_LEGS_CRON_ET, kstSlot, LaofusSchedulerService, LEGS_CRON_TIME_ZONE } from './scheduler.service';
 
 describe('주문 실행 시각 — 토스 주문 시작 시각(여름 KST 09:00, 겨울 KST 10:00)', () => {
   // 서비스가 쓰는 CronJob.nextDate()를 그대로 확인한다
@@ -24,5 +27,49 @@ describe('주문 실행 시각 — 토스 주문 시작 시각(여름 KST 09:00,
 
   it('금요일 다음은 월요일 (KST 월~금)', () => {
     expect(next('2026-12-25T11:00:00+09:00').toISOString()).toBe(iso('2026-12-28T10:00:00+09:00'));
+  });
+});
+
+describe('장중 취소 주문 재확인', () => {
+  const env = { ...process.env };
+  afterEach(() => {
+    process.env = { ...env };
+    jest.useRealTimers();
+  });
+
+  it('실제로 등록된 크론이 겨울 KST 00:10부터 05:30까지 30분마다 돈다', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-23T23:45:00+09:00'), doNotFake: ['nextTick', 'setImmediate'] });
+    const mod = await Test.createTestingModule({
+      imports: [ScheduleModule.forRoot()],
+      providers: [LaofusSchedulerService, { provide: LaofusEngineService, useValue: {} }],
+    }).compile();
+    await mod.init();
+    const registry = mod.get(SchedulerRegistry);
+    const until = new Date('2026-12-24T06:00:00+09:00').getTime();
+    const slots = ['laofus-recheck-1', 'laofus-recheck-2']
+      .flatMap((n) => registry.getCronJob(n).nextDates(20))
+      .map((d) => d.toJSDate())
+      .filter((d) => d.getTime() < until)
+      .map(kstSlot);
+    expect(slots).toEqual([
+      ...['00:10', '00:40', '01:10', '01:40', '02:10', '02:40', '03:10', '03:40', '04:10', '04:40'],
+      ...['05:10', '05:30'],
+    ]);
+    await mod.close();
+  });
+
+  it('실주문·스케줄러가 켜져 있을 때만 다시 건다', async () => {
+    const reconcileOnly = jest.fn(() => Promise.resolve([]));
+    const svc = new LaofusSchedulerService({ reconcileOnly } as never, {} as never);
+    process.env.LAOFUS_LIVE = 'false';
+    process.env.LAOFUS_SCHEDULER = 'true';
+    await svc.recheckCanceled();
+    process.env.LAOFUS_LIVE = 'true';
+    process.env.LAOFUS_SCHEDULER = 'false';
+    await svc.recheckCanceledLast();
+    expect(reconcileOnly).not.toHaveBeenCalled();
+    process.env.LAOFUS_SCHEDULER = 'true';
+    await svc.recheckCanceledLast();
+    expect(reconcileOnly).toHaveBeenCalledWith({ replaceCanceled: true, quiet: true });
   });
 });

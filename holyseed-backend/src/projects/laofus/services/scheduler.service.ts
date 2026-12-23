@@ -5,6 +5,8 @@ import { LaofusEngineService } from './engine.service';
 
 /** ET 20:00 일~목 = KST 월~금 09:00(여름)·10:00(겨울) */
 export const DEFAULT_LEGS_CRON_ET = '0 20 * * 0-4';
+/** 장중 재확인 — 10:10부터 30분마다, 마지막은 마감 30분 전. 조기 폐장·휴장은 엔진이 정규장 여부로 거른다 */
+export const RECHECK_CRON_ET = ['10,40 10-14 * * 1-5', '10,30 15 * * 1-5'] as const;
 export const LEGS_CRON_TIME_ZONE = 'America/New_York';
 
 /** 발화 시각의 KST 'HH:MM' 라벨 */
@@ -36,7 +38,7 @@ export function kstSlot(at: Date): string {
  * — 겹치는 두 매도 leg를 더하면 정확히 100%라 오버셀 없이 매수와 완전히 대칭 구조가 됨.)
  *
  * 회수 크론은 America/New_York 타임존으로 직접 등록 — 마감(16:00 ET) 5·10분 후, 개장(09:30 ET)
- * 10분 후. `cron` 패키지(v4, luxon 기반)가 이 타임존 안에서 서머타임(EDT/EST)을 자동 처리하므로
+ * 10분 후, 그 뒤 마감 30분 전까지 30분마다(취소된 주문 다시 걸기). `cron` 패키지(v4, luxon 기반)가 이 타임존 안에서 서머타임(EDT/EST)을 자동 처리하므로
  * KST로 환산해 이중 등록할 필요도, 마감 시각이 다음날로 밀리는 요일 계산도 필요 없음 — 월요일
  * 마감은 그냥 월요일(1)로 잡으면 됨. (KST로만 등록하려면 서머타임 때마다 시각이 밀려서 EDT/EST
  * 두 벌을 수동으로 나눠야 했던 과거 버전을 이걸로 대체함.)
@@ -95,10 +97,23 @@ export class LaofusSchedulerService implements OnModuleInit {
 
   @Cron('40 9 * * 1-5', { name: 'laofus-reconcile-open', timeZone: 'America/New_York' })
   async reconcileOpen(): Promise<void> {
-    await this.reconcileTick('개장+10분', this.live);
+    await this.reconcileTick('개장+10분', { replaceCanceled: this.live });
   }
 
-  private async reconcileTick(slot: string, replaceCanceled = false): Promise<void> {
+  /** 개장 뒤 30분마다(ET 10:10~15:10, 마지막 15:30) 취소된 주문을 다시 건다 — 실주문일 때만 */
+  @Cron(RECHECK_CRON_ET[0], { name: 'laofus-recheck-1', timeZone: 'America/New_York' })
+  async recheckCanceled(): Promise<void> {
+    if (!this.enabled || !this.live) return;
+    await this.reconcileTick('장중 확인', { replaceCanceled: true, quiet: true });
+  }
+
+  /** @Cron은 메서드 하나에 하나만 등록돼 마지막 시간대를 따로 둔다 */
+  @Cron(RECHECK_CRON_ET[1], { name: 'laofus-recheck-2', timeZone: 'America/New_York' })
+  async recheckCanceledLast(): Promise<void> {
+    await this.recheckCanceled();
+  }
+
+  private async reconcileTick(slot: string, opts: { replaceCanceled?: boolean; quiet?: boolean } = {}): Promise<void> {
     if (!this.enabled) {
       const message = `회수 스케줄 ${slot} — LAOFUS_SCHEDULER=false, 스킵`;
       this.logger.log(message);
@@ -106,7 +121,7 @@ export class LaofusSchedulerService implements OnModuleInit {
       return;
     }
     this.logger.log(`회수 스케줄 ${slot} 트리거`);
-    await this.engine.reconcileOnly({ replaceCanceled });
+    await this.engine.reconcileOnly(opts);
   }
 
   private async tick(slot: string): Promise<void> {

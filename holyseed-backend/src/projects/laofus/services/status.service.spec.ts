@@ -5,6 +5,7 @@ import { legOfClientOrderId, mergeSameDayBuys, toOrderLogRow } from './status.se
 describe('주문 이력 변환', () => {
   it('clientOrderId에서 leg 번호를 뽑는다', () => {
     expect(legOfClientOrderId('imu-20261222-b1-r')).toBe(1);
+    expect(legOfClientOrderId('imu-20261222-b3-r2')).toBe(3);
     expect(legOfClientOrderId('imu-20260930-b1')).toBe(1);
     expect(legOfClientOrderId('imu-20260930-b2')).toBe(2);
     expect(legOfClientOrderId('imu-20260930-s2')).toBe(2);

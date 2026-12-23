@@ -108,9 +108,9 @@ export interface LaofusOrderLogRow {
   placedAt: string;
 }
 
-/** clientOrderId 형식 `imu-YYYYMMDD-b1` / `-s2`(다시 건 매수는 끝에 `-r`)에서 leg 번호 추출 */
+/** clientOrderId 형식 `imu-YYYYMMDD-b1` / `-s2`(다시 건 주문은 끝에 `-r`, `-r2` …)에서 leg 번호 추출 */
 export function legOfClientOrderId(clientOrderId: string | null | undefined): number | null {
-  const m = /^imu-\d{8}-[bs](\d+)(?:-r)?$/.exec(clientOrderId ?? '');
+  const m = /^imu-\d{8}-[bs](\d+)(?:-r\d*)?$/.exec(clientOrderId ?? '');
   return m ? Number(m[1]) : null;
 }
 

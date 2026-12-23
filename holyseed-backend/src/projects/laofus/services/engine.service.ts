@@ -6,7 +6,7 @@ import { TossClientService, TossOrder } from '@shared/toss/toss-client.service';
 import {
   applyFill,
   belowDeviationPrice,
-  canceledBuysToReplace,
+  canceledOrdersToReplace,
   capBuyPrice,
   capSellPrice,
   computeBuyLocLegs,
@@ -15,7 +15,6 @@ import {
   computeSellLocLegs,
   round2,
   round4,
-  REPLACED_SUFFIX,
   sortForReconcile,
   tAfterFullSell,
   worstCaseLocSpend,
@@ -266,20 +265,21 @@ export class LaofusEngineService {
   }
 
   /**
-   * 개장 직후, 체결 없이 취소된 그날 매수를 지금 시세에 맞춰(현재가 +20% 이하) 같은 수량으로 한 번 다시 건다.
-   * 가격은 내리기만 하므로 원래 매수표보다 비싸게 사거나 1회매수금을 넘겨 쓰지 않는다.
+   * 정규장 중, 체결 없이 취소된 그날 주문을 지금 시세에 맞춰 같은 수량으로 다시 건다.
+   * 매수는 원래 주문가에서 현재가 +20%까지 내리기만, 매도는 현재가 −20%까지 올리기만 하므로
+   * 원래 주문표보다 비싸게 사거나 싸게 팔지 않는다.
    */
-  private async replaceCanceledBuys(runId: string, log: (m: string) => void): Promise<void> {
+  private async replaceCanceledOrders(runId: string, log: (m: string) => void): Promise<void> {
     const row = await this.stateRepo.findOne({ where: { symbol: SYMBOL } });
     if (!row || row.cycleDone || row.paused || row.modePrompt) return;
     const session = activeRegularSession((await this.toss.getUsMarketCalendar()) as UsMarketCalendar);
     if (!session.active || !session.usDate) return;
 
     const rows = await this.pendingRepo.find({
-      where: { symbol: SYMBOL, side: 'BUY', clientOrderId: Like(`imu-${session.usDate.replaceAll('-', '')}-%`) },
+      where: { symbol: SYMBOL, clientOrderId: Like(`imu-${session.usDate.replaceAll('-', '')}-%`) },
     });
-    const targets = canceledBuysToReplace(rows, session.usDate).filter(
-      (p) => isReverseKind(p.kind) === (row.mode === 'reverse'),
+    const targets = canceledOrdersToReplace(rows, session.usDate).filter(
+      ({ last }) => isReverseKind(last.kind) === (row.mode === 'reverse'),
     );
     if (targets.length === 0) return;
 
@@ -288,71 +288,111 @@ export class LaofusEngineService {
     if (Math.abs(actualQty - Number(row.quantity)) > 0.0001) {
       await this.event(
         'error',
-        `취소된 매수 재접수 중단 — 계좌 보유(${actualQty})와 DB(${Number(row.quantity)}) 불일치`,
+        `취소된 주문 재접수 중단 — 계좌 보유(${actualQty})와 DB(${Number(row.quantity)}) 불일치`,
         runId,
       );
       return;
     }
 
     const refPrice = Number((await this.toss.getPrice(SYMBOL)).lastPrice);
-    if (!(refPrice > 0)) throw new Error('취소된 매수 재접수 중단 — 현재가 조회 실패');
-    const legs: { p: LaofusPendingOrder; quantity: number; orderPrice: number }[] = [];
-    for (const p of targets) {
-      const order = await this.toss.getOrder(p.orderId);
-      legs.push({
-        p,
-        quantity: Number(order.quantity),
-        orderPrice: capBuyPrice(Number(order.price), refPrice).price,
-      });
+    if (!(refPrice > 0)) throw new Error('취소된 주문 재접수 중단 — 현재가 조회 실패');
+
+    // 앞선 재접수가 토스에는 들어갔는데 응답이 끊겨 기록되지 않았을 수 있다 — 기록에 없는 같은 주문이 열려 있으면 또 걸지 않는다
+    const known = new Set(rows.map((r) => r.orderId));
+    const unknownOpen = (await this.toss.getOrders('OPEN', { symbol: SYMBOL })).orders.filter(
+      (o) => !known.has(o.orderId),
+    );
+
+    const legs: { p: LaofusPendingOrder; clientOrderId: string; quantity: number; orderPrice: number }[] = [];
+    for (const { original, last, clientOrderId } of targets) {
+      const order = await this.toss.getOrder(original.orderId);
+      const quantity = Number(order.quantity);
+      const dup = unknownOpen.findIndex((o) => o.side === last.side && Number(o.quantity) === quantity);
+      if (dup >= 0) {
+        const [o] = unknownOpen.splice(dup, 1);
+        await this.event(
+          'error',
+          `취소된 주문 재접수 스킵 — 기록에 없는 같은 주문이 열려 있음: ${last.kind} ${quantity}주 (${o!.orderId})`,
+          runId,
+        );
+        continue;
+      }
+      const cap = last.side === 'BUY' ? capBuyPrice : capSellPrice;
+      legs.push({ p: last, clientOrderId, quantity, orderPrice: cap(Number(order.price), refPrice).price });
     }
 
-    const total = worstCaseLocSpend(legs);
+    await this.placeReplacements(
+      legs.filter((l) => l.p.side === 'SELL'),
+      refPrice,
+      runId,
+      log,
+    );
+
+    const buys = legs.filter((l) => l.p.side === 'BUY');
+    if (buys.length === 0) return;
+    const total = worstCaseLocSpend(buys);
     const bp = Number(await this.toss.getBuyingPower('USD'));
     if (bp < total) {
       await this.event('error', `취소된 매수 재접수 스킵 — 매수가능금액 $${bp} < $${total}`, runId);
       return;
     }
+    await this.placeReplacements(buys, refPrice, runId, log);
+  }
 
-    let placedCount = 0;
-    for (const { p, quantity, orderPrice } of legs) {
-      const clientOrderId = `${p.clientOrderId}${REPLACED_SUFFIX}`;
+  private async placeReplacements(
+    legs: { p: LaofusPendingOrder; clientOrderId: string; quantity: number; orderPrice: number }[],
+    refPrice: number,
+    runId: string,
+    log: (m: string) => void,
+  ): Promise<void> {
+    const placedQty: number[] = [];
+    for (const { p, clientOrderId, quantity, orderPrice } of legs) {
+      const isBuy = p.side === 'BUY';
       try {
-        const placed = await this.toss.buyLoc(SYMBOL, String(quantity), String(orderPrice), clientOrderId);
+        const args = [SYMBOL, String(quantity), String(orderPrice), clientOrderId] as const;
+        const placed = isBuy
+          ? await this.toss.buyLoc(...args)
+          : p.kind === '전량매도'
+            ? await this.toss.sellByLimit(...args)
+            : await this.toss.sellLoc(...args);
         await this.pendingRepo.save({
           orderId: placed.orderId,
           clientOrderId,
           symbol: SYMBOL,
-          side: 'BUY',
+          side: p.side,
           kind: p.kind,
           tBefore: p.tBefore,
           tAfter: p.tAfter,
-          requestAmount: String(round2(quantity * orderPrice)),
-          requestQuantity: null,
+          requestAmount: isBuy ? String(round2(quantity * orderPrice)) : null,
+          requestQuantity: isBuy ? null : String(quantity),
           cycleId: p.cycleId,
           status: 'PENDING',
         });
-        placedCount += 1;
-        log(`취소된 매수 재접수: ${quantity}주 @ $${orderPrice} (${p.kind}) — ${placed.orderId}`);
+        placedQty.push(quantity);
+        log(`취소된 주문 재접수: ${p.kind} ${quantity}주 @ $${orderPrice} — ${placed.orderId}`);
       } catch (e) {
         await this.event(
           'error',
-          `취소된 매수 재접수 실패: ${quantity}주 @ $${orderPrice} (${p.kind}) — ${e instanceof Error ? e.message : e}`,
+          `취소된 주문 재접수 실패: ${p.kind} ${quantity}주 @ $${orderPrice} — ${e instanceof Error ? e.message : e}`,
           runId,
         );
       }
     }
-    if (placedCount > 0) {
-      const qty = legs.reduce((a, l) => a + l.quantity, 0);
+    if (placedQty.length > 0) {
       await this.event(
         'warn',
-        `취소된 매수 ${placedCount}/${legs.length}건 재접수 (대상 ${qty}주, 기준가 $${refPrice})`,
+        `취소된 ${legs[0]!.p.side === 'BUY' ? '매수' : '매도'} ${placedQty.length}/${legs.length}건 재접수 ` +
+          `(${placedQty.reduce((a, q) => a + q, 0)}주, 기준가 $${refPrice})`,
         runId,
       );
     }
   }
 
-  /** @param opts.replaceCanceled 취소된 그날 매수를 다시 건다(실주문) — 개장 직후 회수에서만 켠다 */
-  async reconcileOnly(opts: { replaceCanceled?: boolean } = {}): Promise<string[]> {
+  /**
+   * @param opts.replaceCanceled 취소된 그날 주문을 다시 건다(실주문) — 정규장 중 회수에서만 켠다
+   * @param opts.quiet 실행·대기 기록을 남기지 않는다(장중 반복 확인용). 체결·취소·오류는 그대로 남긴다
+   */
+  async reconcileOnly(opts: { replaceCanceled?: boolean; quiet?: boolean } = {}): Promise<string[]> {
     if (this.running) return ['이미 실행 중 — 동시 실행 불가'];
     this.running = true;
     const runId = randomUUID();
@@ -366,11 +406,12 @@ export class LaofusEngineService {
       if (!hasPending) {
         log('회수 대상 없음');
       } else {
-        await this.event('info', '=== 체결 회수 실행 ===', runId);
+        if (!opts.quiet) await this.event('info', '=== 체결 회수 실행 ===', runId);
         const remaining = await this.reconcile(runId, log);
-        if (remaining > 0) await this.event('info', `회수 후에도 대기 ${remaining}건 — 다음 실행에서 재시도`, runId);
+        if (remaining > 0 && !opts.quiet)
+          await this.event('info', `회수 후에도 대기 ${remaining}건 — 다음 실행에서 재시도`, runId);
       }
-      if (opts.replaceCanceled) await this.replaceCanceledBuys(runId, log);
+      if (opts.replaceCanceled) await this.replaceCanceledOrders(runId, log);
       return lines;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

@@ -1,6 +1,28 @@
 # CLAUDE.md
 
 - 한국말, 존댓말로 대답한다. 선택지가 있는 질문은 AskUserQuestion으로 묻는다.
+- 답은 결론부터 짧게 쓰되, 조사나 문장을 생략하지 않고 완전한 문장으로 쓴다.
+
+## 작업 방식과 검증
+- 시킨 일만 한다. 다른 할 일이 보이면 손대지 말고 마지막에 목록으로만 알린다.
+- 검증은 묻지 않고 스스로 하되 아래 수준에 맞춘다. 통과한 검사는 다시 돌리지 않고, 성능 측정이나 전후 비교는 요청받았을 때만 한다.
+- 확인하지 못한 것(실기기 화면, 로그인한 운영 화면 등)은 못 했다고 적는다.
+
+| 변경 | 검증 |
+|---|---|
+| 문구·색·여백·문서 | 해당 폴더 typecheck 한 번. 문서만 바꾸면 생략 |
+| 보통 기능·버그 수정 | typecheck + 바꾼 파일의 관련 테스트 한 번. 화면이면 휴대폰(390px)과 PC 크기를 둘 다 본다 |
+| 위험한 변경 | 전체 테스트와 린트를 돌리고, 충분하다고 판단될 때까지 확인한다. 배포 뒤 실제 상태도 본다 |
+
+위험한 변경: 엔티티 수정(`synchronize: true`라 곧 운영 DB 변경), 라오어·VR 주문 로직, 인증·`@OwnerOnly`, nginx·pm2·배포 설정, 재현이 어려운 버그(먼저 재현하거나 실패하는 테스트를 만든다).
+
+확인 명령(각 폴더 안에서 실행):
+- `holyseed-backend`: `npm run typecheck`, `npm run lint`, 관련 테스트 `NODE_PATH=../node_modules/jest/node_modules npx jest --findRelatedTests <파일>`, 전체는 뒤의 옵션 없이 `npx jest`(약 1분). `NODE_PATH`를 빼면 `jest-util` 오류로 죽는다.
+- `dashboard`: `npm run typecheck`. 시험 빌드는 `npx vite build --outDir <임시 폴더>`로 한다. `npm run build`는 운영 중인 `dist`를 바로 바꾼다. 화면은 임시 빌드와 가짜 API를 헤드리스 Chrome으로 본다.
+- `ad-native`: `npm run typecheck`(테스트 없음).
+- `wedding-front`: `npm run typecheck`. `npm run lint`는 기존 오류가 1,200개라 판단 기준으로 쓰지 않는다.
+- GitHub CI는 `holyseed-backend`와 `packages/*`만 검사한다. 나머지는 위 명령이 유일한 검사다.
+- 배포: `gh run list -c <커밋>`이 success인지 보고, 백엔드면 `curl localhost:8000/health`와 `curl localhost:8001/health`가 200인지 본다. 백엔드 푸시는 8001도 다시 띄우므로 주문 시각(KST 겨울 10:00·23:40, 여름 09:00·22:40) 앞뒤는 피한다.
 
 ## 저장소 구성
 
@@ -9,7 +31,8 @@ holyseed/
 ├── ad-native/         # 자산일기 앱 (Expo RN, 안드로이드 사이드로드 + OTA + 웹 익스포트 ad.holyseed.p-e.kr)
 ├── wedding-front/     # 결혼식 아카이브 웹 (Vite + React, localhost:3600)
 ├── dashboard/         # 소유자 전용 잡기능 대시보드 (Vite + React, dash.holyseed.p-e.kr)
-└── holyseed-backend/  # API 서버 (NestJS) — 자세한 건 holyseed-backend/CLAUDE.md
+├── holyseed-backend/  # API 서버 (NestJS) — 자세한 건 holyseed-backend/CLAUDE.md
+└── packages/          # 공유 타입·유틸 (shared-types, shared-utils)
 ```
 
 ## 이 맥미니는 개발 환경이자 운영 서버다
@@ -53,7 +76,7 @@ holyseed/
 - 앱 운영 화면(2026-12-07): 무한매수 개요 [운영 ›]에서 일시정지/재개·사이클 종료·새 사이클·지금 실행. `/api/laofus/ops/*`(소유자 전용, `services/ops.service.ts`)가 미리보기(계좌 점검) → 확인 → 실행 순으로 돌고 실행 때 다시 점검한다. 일시정지 = `engine_state.paused`(체결 회수만). 새 사이클 최소 원금 = SOXL 현재가 × 48, 예수금 − 원금이 VR Pool보다 작으면 거부. VR은 앱 "지금 실행"이 없다(예약 실행 + V 갱신만). V 갱신은 종료일 종가가 확정되는 종료 다음 날 KST 10:00부터 된다.
 - 리버스모드(2026-12-21, `core/reverse.ts`): T>19 소진 시 엔진이 `engine_state.mode_prompt='enter-reverse'`를 남기고 주문을 멈춘다. 앱 운영 [모드 전환 확인]으로 `mode='reverse'`가 되면 첫날 보유÷10을 기준가×0.8 LOC로 매도(토스에 장마감 시장가가 없어 대용), 이후 직전 5거래일 종가 평균 별지점 LOC로 ÷10 매도 + 잔금÷4 쿼터매수. 직전 종가 > 평단×0.8이면 `exit-reverse`로 다시 멈추고 확인 후 일반모드(T 유지). 끝낸 사이클은 [사이클 이어가기]로 T·보유·평단 그대로 잔금만 다시 넣어 연다.
 - 실제 사이클 적용·실주문 버튼은 사용자가 앱에서 직접 누른다.
-- 방법론·운용 규칙: `docs/laofus/README.md`. 시드: `yarn laofus:seed`.
+- 방법론·운용 규칙: `docs/laofus/README.md`. 단, 이 파일의 시스템 구성·주문 시각·소수점 시장가·pm2·리버스모드 설명은 옛 방식이라 이 문서와 코드를 우선한다. 시드: `yarn laofus:seed`.
 
 ### AD에 합쳐진 개인 모듈 (예전 lab, 2026-10-01 통합)
 - `ad/modules/`의 `vr`, `worklog`(근무일지·급여), `expense`(지출, MCP로만 사용), `spacex`(스페이스X 매수 기록). 경로 `/api/ad/<모듈>`, DB `ad` 스키마, 인증은 AD JWT 하나. `/api/lab/*`·`lab.holyseed.p-e.kr`은 없다.
@@ -73,7 +96,7 @@ holyseed/
 - id로 직접 수정하는 경로(정기 항목·카테고리·초대 취소·스냅샷 조회·자산 상세)는 서비스에서 가구 멤버십·권한을 확인한다.
 
 ## 명령어
-- holyseed-backend: `npm run start:dev`, `npm run build`, `npm run lint`, 테스트는 holyseed-backend/CLAUDE.md 참고.
+- holyseed-backend: `npm run start:dev`, `npm run build`. 검증 명령은 위 "작업 방식과 검증" 참고.
 - 루트: `yarn dev:back`, `yarn dev:ad-native`, `yarn typecheck:ad-native`.
 
 ## API 규칙

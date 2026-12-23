@@ -1,12 +1,14 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Cron, SchedulerRegistry } from '@nestjs/schedule';
 import { CronJob } from 'cron';
-import { LaofusEngineService } from './engine.service';
+import { LaofusEngineService, ReconcileOptions } from './engine.service';
 
 /** ET 20:00 일~목 = KST 월~금 09:00(여름)·10:00(겨울) */
 export const DEFAULT_LEGS_CRON_ET = '0 20 * * 0-4';
 /** 장중 재확인 — 10:10부터 30분마다, 마지막은 마감 30분 전. 조기 폐장·휴장은 엔진이 정규장 여부로 거른다 */
 export const RECHECK_CRON_ET = ['10,40 10-14 * * 1-5', '10,30 15 * * 1-5'] as const;
+/** 접수 확인 — 접수 시각 10분 뒤부터 개장 전까지 30분마다. 개장 뒤에는 장중 재확인이 이어받는다 */
+export const CATCH_UP_CRON_ET = ['10,40 20-23 * * 0-4', '10,40 0-8 * * 1-5'] as const;
 export const LEGS_CRON_TIME_ZONE = 'America/New_York';
 
 /** 발화 시각의 KST 'HH:MM' 라벨 */
@@ -85,6 +87,18 @@ export class LaofusSchedulerService implements OnModuleInit {
       .sort((a, b) => a.at.localeCompare(b.at));
   }
 
+  /** 놓친 접수를 다음에 확인할 시각(ISO) */
+  getNextCatchUp(): string {
+    const names = [
+      'laofus-catch-up-1',
+      'laofus-catch-up-2',
+      'laofus-reconcile-open',
+      'laofus-recheck-1',
+      'laofus-recheck-2',
+    ];
+    return names.map((n) => this.registry.getCronJob(n).nextDate().toJSDate().toISOString()).sort()[0]!;
+  }
+
   @Cron('5 16 * * 1-5', { name: 'laofus-reconcile-close-1', timeZone: 'America/New_York' })
   async reconcileClose1(): Promise<void> {
     await this.reconcileTick('마감+5분');
@@ -92,12 +106,13 @@ export class LaofusSchedulerService implements OnModuleInit {
 
   @Cron('10 16 * * 1-5', { name: 'laofus-reconcile-close-2', timeZone: 'America/New_York' })
   async reconcileClose2(): Promise<void> {
-    await this.reconcileTick('마감+10분');
+    await this.reconcileTick('마감+10분', { checkMode: this.live });
   }
 
   @Cron('40 9 * * 1-5', { name: 'laofus-reconcile-open', timeZone: 'America/New_York' })
   async reconcileOpen(): Promise<void> {
     await this.reconcileTick('개장+10분', { replaceCanceled: this.live });
+    await this.catchUp();
   }
 
   /** 개장 뒤 30분마다(ET 10:10~15:10, 마지막 15:30) 취소된 주문을 다시 건다 — 실주문일 때만 */
@@ -105,6 +120,7 @@ export class LaofusSchedulerService implements OnModuleInit {
   async recheckCanceled(): Promise<void> {
     if (!this.enabled || !this.live) return;
     await this.reconcileTick('장중 확인', { replaceCanceled: true, quiet: true });
+    await this.catchUp();
   }
 
   /** @Cron은 메서드 하나에 하나만 등록돼 마지막 시간대를 따로 둔다 */
@@ -113,7 +129,19 @@ export class LaofusSchedulerService implements OnModuleInit {
     await this.recheckCanceled();
   }
 
-  private async reconcileTick(slot: string, opts: { replaceCanceled?: boolean; quiet?: boolean } = {}): Promise<void> {
+  /** 정해진 시각의 접수가 실패했거나 모드 확인 때문에 넘어갔으면 다시 접수한다 — 실주문일 때만 */
+  @Cron(CATCH_UP_CRON_ET[0], { name: 'laofus-catch-up-1', timeZone: 'America/New_York' })
+  async catchUp(): Promise<void> {
+    if (!this.enabled || !this.live) return;
+    await this.engine.runIfMissed();
+  }
+
+  @Cron(CATCH_UP_CRON_ET[1], { name: 'laofus-catch-up-2', timeZone: 'America/New_York' })
+  async catchUpBeforeOpen(): Promise<void> {
+    await this.catchUp();
+  }
+
+  private async reconcileTick(slot: string, opts: ReconcileOptions = {}): Promise<void> {
     if (!this.enabled) {
       const message = `회수 스케줄 ${slot} — LAOFUS_SCHEDULER=false, 스킵`;
       this.logger.log(message);

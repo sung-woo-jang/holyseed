@@ -21,7 +21,7 @@ import {
   Decision,
   ImuState,
 } from '../core/engine';
-import { activeRegularSession, UsMarketCalendar } from '../core/marketTime';
+import { activeRegularSession, lastClosedUsDate, orderUsDate, UsMarketCalendar } from '../core/marketTime';
 import {
   computeReverseLegs,
   isExhausted,
@@ -43,6 +43,36 @@ import { LaofusAccountSnapshot } from '../entities/account-snapshot.entity';
 type FillDecision = Extract<Decision, { action: 'BUY' } | { action: 'SELL' }>;
 
 const SYMBOL = 'SOXL';
+
+/** 접수조차 못 한 주문의 orderId 앞머리 — 장중 확인 때 취소된 주문과 똑같이 다시 건다 */
+const UNPLACED_PREFIX = 'unplaced-';
+
+/** 놓친 접수를 다시 시도하는 첫 간격 — 실패할 때마다 두 배로 늘린다 */
+const RETRY_BASE_MS = 30 * 60_000;
+
+export interface ReconcileOptions {
+  replaceCanceled?: boolean;
+  checkMode?: boolean;
+  quiet?: boolean;
+}
+
+interface NewOrder {
+  side: 'BUY' | 'SELL';
+  kind: string;
+  quantity: number;
+  price: number;
+  clientOrderId: string;
+  tAfter: number;
+  /** false면 접수에 실패해도 다시 걸지 않는다(현재가보다 20% 넘게 낮아 증권사가 받지 않는 매수) */
+  retry?: boolean;
+}
+
+interface PlaceContext {
+  T: number;
+  cycleId: number;
+  runId: string | null;
+  log: (m: string) => void;
+}
 
 export interface RunOptions {
   live: boolean;
@@ -91,13 +121,106 @@ export class LaofusEngineService {
     }
   }
 
-  /** 가장 최근 완결된(오늘 제외) 일봉의 종가 — 사이클시작 큰수매수의 기준가로 사용 */
-  private async getPreviousClose(): Promise<number> {
-    const today = kstDate();
-    const { candles } = await this.toss.getCandles(SYMBOL, '1d', 5);
-    const prev = candles.find((c) => c.timestamp.slice(0, 10) !== today);
-    if (!prev) throw new Error('전일 종가를 찾을 수 없습니다(캔들 데이터 부족)');
-    return Number(prev.closePrice);
+  /** 가장 최근 완결된 일봉의 종가(usDate 장은 제외) — 사이클시작 큰수매수의 기준가로 사용 */
+  private async getPreviousClose(usDate: string): Promise<number> {
+    const [prev] = await this.recentCloses(1, usDate);
+    if (prev === undefined) throw new Error('전일 종가를 찾을 수 없습니다(캔들 데이터 부족)');
+    return prev;
+  }
+
+  /** 그날(usDate) 이미 살아 있거나 체결된 주문이 있는 방향 — 있으면 [지금 실행]이라도 또 내지 않는다 */
+  async placedSides(usDate: string): Promise<{ BUY: number; SELL: number }> {
+    const rows = await this.pendingRepo.find({
+      where: { symbol: SYMBOL, clientOrderId: Like(`imu-${usDate.replaceAll('-', '')}-%`) },
+    });
+    const count = (side: string) => rows.filter((r) => r.side === side && r.status !== 'FAILED').length;
+    return { BUY: count('BUY'), SELL: count('SELL') };
+  }
+
+  /** 지금 내는 주문이 들어갈 미국 거래일 (휴장이면 null) */
+  async currentOrderDate(): Promise<string | null> {
+    return orderUsDate((await this.toss.getUsMarketCalendar()) as UsMarketCalendar);
+  }
+
+  /** 응답이 끊겨 기록되지 않은 LOC 주문이 토스에 열려 있는지 — 있으면 중복을 막으려고 그 방향은 접수하지 않는다 */
+  private async hasUnknownOpenOrder(side: 'BUY' | 'SELL', runId: string | null): Promise<boolean> {
+    const open = (await this.toss.getOrders('OPEN', { symbol: SYMBOL })).orders.filter(
+      (o) => o.side === side && o.timeInForce === 'CLS',
+    );
+    if (open.length === 0) return false;
+    const known = new Set((await this.pendingRepo.find({ where: { status: 'PENDING' } })).map((r) => r.orderId));
+    const unknown = open.filter((o) => !known.has(o.orderId));
+    if (unknown.length === 0) return false;
+    await this.event(
+      'error',
+      `기록에 없는 ${side === 'BUY' ? '매수' : '매도'} LOC ${unknown.length}건이 토스에 열려 있음 — 중복을 막으려고 접수하지 않음 (${unknown[0]!.orderId})`,
+      runId,
+    );
+    return true;
+  }
+
+  private send(o: Pick<NewOrder, 'side' | 'kind' | 'quantity' | 'price' | 'clientOrderId'>): Promise<TossOrder> {
+    const args = [SYMBOL, String(o.quantity), String(o.price), o.clientOrderId] as const;
+    if (o.side === 'BUY') return this.toss.buyLoc(...args);
+    return o.kind === '전량매도' ? this.toss.sellByLimit(...args) : this.toss.sellLoc(...args);
+  }
+
+  /**
+   * 주문을 차례로 접수하고 원장에 남긴다. 하나가 실패해도 나머지는 계속 낸다.
+   * 일부만 실패하면 그 주문을 FAILED로 남겨 장중 확인(replaceCanceledOrders)이 다시 걸고,
+   * 전부 실패하면 아무것도 남기지 않아 runIfMissed가 처음부터 다시 접수한다.
+   */
+  private async placeOrders(orders: NewOrder[], ctx: PlaceContext): Promise<number> {
+    const failed: NewOrder[] = [];
+    let placedCount = 0;
+    for (const o of orders) {
+      const label = `${o.kind} ${o.quantity}주 @ $${o.price}`;
+      let placed: { orderId: string };
+      try {
+        placed = await this.send(o);
+      } catch (e) {
+        await this.event(
+          o.kind.includes('분할') || o.retry === false ? 'warn' : 'error',
+          `접수 실패: ${label} — ${e instanceof Error ? e.message : e}`,
+          ctx.runId,
+        );
+        if (o.retry !== false) failed.push(o);
+        continue;
+      }
+      placedCount += 1;
+      ctx.log(`${o.side === 'BUY' ? '매수' : '매도'} 접수: ${label} — ${placed.orderId}`);
+      await this.pendingRepo.save({
+        orderId: placed.orderId,
+        clientOrderId: o.clientOrderId,
+        symbol: SYMBOL,
+        side: o.side,
+        kind: o.kind,
+        tBefore: String(ctx.T),
+        tAfter: String(o.tAfter),
+        requestAmount: o.side === 'BUY' ? String(round2(o.quantity * o.price)) : null,
+        requestQuantity: o.side === 'BUY' ? null : String(o.quantity),
+        cycleId: ctx.cycleId,
+        status: 'PENDING',
+      });
+    }
+    if (placedCount === 0) return 0;
+    for (const o of failed) {
+      await this.pendingRepo.save({
+        orderId: `${UNPLACED_PREFIX}${o.clientOrderId}-${randomUUID().slice(0, 6)}`,
+        clientOrderId: o.clientOrderId,
+        symbol: SYMBOL,
+        side: o.side,
+        kind: o.kind,
+        tBefore: String(ctx.T),
+        tAfter: String(o.tAfter),
+        // 다시 걸 때 가격·수량을 되살릴 수 있게 둘 다 남긴다
+        requestAmount: String(round2(o.quantity * o.price)),
+        requestQuantity: String(o.quantity),
+        cycleId: ctx.cycleId,
+        status: 'FAILED',
+      });
+    }
+    return placedCount;
   }
 
   private async recordFill(
@@ -232,11 +355,12 @@ export class LaofusEngineService {
         };
   }
 
-  private async reconcile(runId: string | null, log: (m: string) => void): Promise<number> {
+  /** 체결을 회수하고, 아직 결과가 나오지 않은 주문을 돌려준다 */
+  private async reconcile(runId: string | null, log: (m: string) => void): Promise<LaofusPendingOrder[]> {
     const pendings = sortForReconcile(
       await this.pendingRepo.find({ where: { status: 'PENDING' }, order: { id: 'ASC' } }),
     );
-    let remaining = 0;
+    const remaining: LaofusPendingOrder[] = [];
     for (const p of pendings) {
       try {
         const order = await this.toss.getOrder(p.orderId);
@@ -253,11 +377,11 @@ export class LaofusEngineService {
             await this.event('error', `주문 ${order.status} — 미체결 종료: ${p.kind} (${p.orderId})`, runId);
           }
         } else {
-          remaining++;
+          remaining.push(p);
           log(`체결 대기 중: ${p.kind} ${p.side} (${order.status}, 주문 ${p.orderId.slice(0, 12)}…)`);
         }
       } catch (e) {
-        remaining++;
+        remaining.push(p);
         await this.event('error', `회수 조회 실패: ${p.orderId} — ${e instanceof Error ? e.message : e}`, runId);
       }
     }
@@ -305,8 +429,7 @@ export class LaofusEngineService {
 
     const legs: { p: LaofusPendingOrder; clientOrderId: string; quantity: number; orderPrice: number }[] = [];
     for (const { original, last, clientOrderId } of targets) {
-      const order = await this.toss.getOrder(original.orderId);
-      const quantity = Number(order.quantity);
+      const { quantity, price } = await this.originalOrder(original);
       const dup = unknownOpen.findIndex((o) => o.side === last.side && Number(o.quantity) === quantity);
       if (dup >= 0) {
         const [o] = unknownOpen.splice(dup, 1);
@@ -318,7 +441,7 @@ export class LaofusEngineService {
         continue;
       }
       const cap = last.side === 'BUY' ? capBuyPrice : capSellPrice;
-      legs.push({ p: last, clientOrderId, quantity, orderPrice: cap(Number(order.price), refPrice).price });
+      legs.push({ p: last, clientOrderId, quantity, orderPrice: cap(price, refPrice).price });
     }
 
     await this.placeReplacements(
@@ -339,6 +462,16 @@ export class LaofusEngineService {
     await this.placeReplacements(buys, refPrice, runId, log);
   }
 
+  /** 처음 내려던 주문의 수량·가격 — 접수조차 못 한 주문은 토스에 없어 원장 값으로 되살린다 */
+  private async originalOrder(p: LaofusPendingOrder): Promise<{ quantity: number; price: number }> {
+    if (p.orderId.startsWith(UNPLACED_PREFIX)) {
+      const quantity = Number(p.requestQuantity);
+      return { quantity, price: round2(Number(p.requestAmount) / quantity) };
+    }
+    const order = await this.toss.getOrder(p.orderId);
+    return { quantity: Number(order.quantity), price: Number(order.price) };
+  }
+
   private async placeReplacements(
     legs: { p: LaofusPendingOrder; clientOrderId: string; quantity: number; orderPrice: number }[],
     refPrice: number,
@@ -349,12 +482,13 @@ export class LaofusEngineService {
     for (const { p, clientOrderId, quantity, orderPrice } of legs) {
       const isBuy = p.side === 'BUY';
       try {
-        const args = [SYMBOL, String(quantity), String(orderPrice), clientOrderId] as const;
-        const placed = isBuy
-          ? await this.toss.buyLoc(...args)
-          : p.kind === '전량매도'
-            ? await this.toss.sellByLimit(...args)
-            : await this.toss.sellLoc(...args);
+        const placed = await this.send({
+          side: isBuy ? 'BUY' : 'SELL',
+          kind: p.kind,
+          quantity,
+          price: orderPrice,
+          clientOrderId,
+        });
         await this.pendingRepo.save({
           orderId: placed.orderId,
           clientOrderId,
@@ -390,9 +524,10 @@ export class LaofusEngineService {
 
   /**
    * @param opts.replaceCanceled 취소된 그날 주문을 다시 건다(실주문) — 정규장 중 회수에서만 켠다
+   * @param opts.checkMode 마감 뒤 회수에서 리버스 진입·복귀 확인 요청을 바로 띄운다 — 다음 접수 전에 확인할 수 있게
    * @param opts.quiet 실행·대기 기록을 남기지 않는다(장중 반복 확인용). 체결·취소·오류는 그대로 남긴다
    */
-  async reconcileOnly(opts: { replaceCanceled?: boolean; quiet?: boolean } = {}): Promise<string[]> {
+  async reconcileOnly(opts: ReconcileOptions = {}): Promise<string[]> {
     if (this.running) return ['이미 실행 중 — 동시 실행 불가'];
     this.running = true;
     const runId = randomUUID();
@@ -402,16 +537,18 @@ export class LaofusEngineService {
       this.logger.log(m);
     };
     try {
+      let remaining: LaofusPendingOrder[] = [];
       const hasPending = await this.pendingRepo.exists({ where: { status: 'PENDING' } });
       if (!hasPending) {
         log('회수 대상 없음');
       } else {
         if (!opts.quiet) await this.event('info', '=== 체결 회수 실행 ===', runId);
-        const remaining = await this.reconcile(runId, log);
-        if (remaining > 0 && !opts.quiet)
-          await this.event('info', `회수 후에도 대기 ${remaining}건 — 다음 실행에서 재시도`, runId);
+        remaining = await this.reconcile(runId, log);
+        if (remaining.length > 0 && !opts.quiet)
+          await this.event('info', `회수 후에도 대기 ${remaining.length}건 — 다음 실행에서 재시도`, runId);
       }
       if (opts.replaceCanceled) await this.replaceCanceledOrders(runId, log);
+      if (opts.checkMode) await this.promptModeAfterClose(remaining, runId);
       return lines;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -421,6 +558,68 @@ export class LaofusEngineService {
     } finally {
       this.running = false;
     }
+  }
+
+  /** 마감 뒤 그날 종가 주문이 모두 정리됐으면 리버스 진입·복귀 조건을 보고 확인 요청을 띄운다 */
+  private async promptModeAfterClose(remaining: LaofusPendingOrder[], runId: string): Promise<void> {
+    // 전량매도(DAY 지정가)는 애프터마켓 끝까지 남아 있는 게 정상이다
+    if (remaining.some((p) => p.kind !== '전량매도')) return;
+    const row = await this.stateRepo.findOne({ where: { symbol: SYMBOL } });
+    if (!row || row.cycleDone || row.paused || row.modePrompt) return;
+    if (row.mode !== 'reverse') {
+      if (isExhausted(Number(row.t))) await this.promptEnterReverse(Number(row.t), runId);
+      return;
+    }
+    if (!row.reverseFirstSold) return;
+    const closed = lastClosedUsDate((await this.toss.getUsMarketCalendar()) as UsMarketCalendar);
+    const [last] = await this.recentCandles(1, kstDate());
+    // 방금 끝난 장의 일봉이 아직 안 올라왔으면 옛 종가로 판단하지 않는다 — 다음 접수 때 다시 본다
+    if (!last || last.date !== closed) return;
+    if (shouldExitReverse(last.close, Number(row.avgPrice))) {
+      await this.promptExitReverse(last.close, Number(row.avgPrice), runId);
+    }
+  }
+
+  private async promptEnterReverse(T: number, runId: string): Promise<void> {
+    await this.stateRepo.update({ symbol: SYMBOL }, { modePrompt: 'enter-reverse' });
+    await this.event('warn', `소진(T=${T} > 19) — 리버스모드 전환 확인 필요. 확인 전까지 새 주문 없음`, runId);
+  }
+
+  private async promptExitReverse(lastClose: number, avgPrice: number, runId: string): Promise<void> {
+    await this.stateRepo.update({ symbol: SYMBOL }, { modePrompt: 'exit-reverse' });
+    await this.event(
+      'warn',
+      `리버스 복귀 조건 충족(종가 $${lastClose} > 평단×0.8 $${reverseExitPrice(avgPrice)}) — 일반모드 복귀 확인 필요. 확인 전까지 새 주문 없음`,
+      runId,
+    );
+  }
+
+  private retry = { key: '', count: 0, lastAt: 0 };
+
+  /**
+   * 정해진 시각의 접수가 실패했거나 모드 확인을 기다리느라 넘어갔으면 다시 접수한다(실주문).
+   * 매수·매도 어느 한쪽이라도 그날 접수 표시가 없을 때만 돌고, 실패가 이어지면 간격을 두 배씩 늘린다.
+   */
+  async runIfMissed(): Promise<void> {
+    if (this.running) return;
+    try {
+      const row = await this.stateRepo.findOne({ where: { symbol: SYMBOL } });
+      if (!row || row.cycleDone || row.paused || row.modePrompt) return;
+      const usDate = await this.currentOrderDate();
+      if (!usDate) return;
+      if (row.lastBuyDecisionUsDate === usDate && row.lastSellDecisionUsDate === usDate) return;
+
+      const key = `${usDate}|${row.cycleNo}|${row.mode}`;
+      if (this.retry.key !== key) this.retry = { key, count: 0, lastAt: 0 };
+      // 1분 여유 — 크론이 몇 초 일찍 돌아도 그 차례를 건너뛰지 않게
+      const wait = this.retry.count === 0 ? 0 : RETRY_BASE_MS * 2 ** (this.retry.count - 1) - 60_000;
+      if (Date.now() - this.retry.lastAt < wait) return;
+      this.retry = { key, count: this.retry.count + 1, lastAt: Date.now() };
+    } catch (e) {
+      await this.event('error', `놓친 접수 확인 실패: ${e instanceof Error ? e.message : e}`);
+      return;
+    }
+    await this.run({ live: true, force: false, injectedPrice: null });
   }
 
   async run(opts: RunOptions): Promise<string[]> {
@@ -487,9 +686,21 @@ export class LaofusEngineService {
       }
 
       const cal = (await this.toss.getUsMarketCalendar()) as UsMarketCalendar;
-      const buyUsDate = cal.today.regularMarket ? cal.today.date : null;
+      const buyUsDate = orderUsDate(cal);
+      const usDate = buyUsDate ?? kstDate();
+      const placed = await this.placedSides(usDate);
+      // 매도를 막는 미회수 주문 — 지난 장의 주문이거나 이미 나간 매도. 방금 낸 오늘 매수는 막지 않는다
+      const today = `imu-${usDate.replaceAll('-', '')}-`;
+      const sellBlockers = remainingPending.filter(
+        (p) => p.side === 'SELL' || !p.clientOrderId.startsWith(today),
+      ).length;
 
       // ── 리버스모드 (방법론 2.소진후 리버스모드, 도입 방식 B: 진입·복귀는 앱에서 확인)
+      if (row.modePrompt === 'enter-reverse' && !isExhausted(s.T)) {
+        // 확인을 기다리는 사이 전량매도가 체결돼 소진이 풀린 경우
+        if (opts.live) await this.stateRepo.update({ symbol: SYMBOL }, { modePrompt: null });
+        row.modePrompt = null;
+      }
       if (row.modePrompt) {
         const what = row.modePrompt === 'enter-reverse' ? '리버스모드 전환' : '일반모드 복귀';
         await this.event('warn', `${what} 확인 대기 — 앱 운영 화면에서 확인해야 주문을 다시 내요`, runId);
@@ -498,18 +709,17 @@ export class LaofusEngineService {
       }
       if (row.mode !== 'reverse' && s.T > 0 && isExhausted(s.T)) {
         if (opts.live) {
-          await this.stateRepo.update({ symbol: SYMBOL }, { modePrompt: 'enter-reverse' });
-          await this.event('warn', `소진(T=${s.T} > 19) — 리버스모드 전환 확인 필요. 확인 전까지 새 주문 없음`, runId);
+          await this.promptEnterReverse(s.T, runId);
         }
         lines.push(`소진(T=${s.T}) — 리버스모드 전환 확인 대기`);
         return lines;
       }
       if (row.mode === 'reverse') {
-        return await this.runReverse(s, row, opts, runId, log, lines, remainingPending, buyUsDate);
+        return await this.runReverse(s, row, opts, runId, log, lines, sellBlockers, buyUsDate, placed);
       }
 
       if (s.T === 0 || s.quantity <= 0) {
-        return await this.runCycleStart(s, opts, runId, log, lines, remainingPending, buyUsDate, row);
+        return await this.runCycleStart(s, opts, runId, log, lines, remainingPending.length, buyUsDate, row, placed);
       }
 
       if (!opts.live) {
@@ -518,13 +728,15 @@ export class LaofusEngineService {
           .getPrice(SYMBOL)
           .then((p) => Number(p.lastPrice))
           .catch(() => null);
-        for (const leg of computeBuyLocLegs(s, refPrice ?? undefined)) {
+        if (placed.BUY > 0) log(`매수 ${placed.BUY}건은 이미 접수돼 또 내지 않음`);
+        if (placed.SELL > 0) log(`매도 ${placed.SELL}건은 이미 접수돼 또 내지 않음`);
+        for (const leg of placed.BUY > 0 ? [] : computeBuyLocLegs(s, refPrice ?? undefined)) {
           const orderPrice = refPrice !== null ? capBuyPrice(leg.price, refPrice).price : leg.price;
           log(
             `[dry] LOC 매수 예정: ${leg.quantity}주 @ $${orderPrice} (${leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액'} 단위)`,
           );
         }
-        for (const leg of computeSellLocLegs(s)) {
+        for (const leg of placed.SELL > 0 ? [] : computeSellLocLegs(s)) {
           log(`[dry] LOC 매도 예정: ${leg.quantity}주 @ $${leg.price} (${leg.kind})`);
         }
         lines.push('dry-run — 주문 미실행');
@@ -536,6 +748,12 @@ export class LaofusEngineService {
         log('매수 스킵: 오늘은 미국 정규장 휴장일');
       } else if (!opts.force && row.lastBuyDecisionUsDate === buyUsDate) {
         log(`매수 스킵: 오늘(${buyUsDate}) 이미 LOC 매수를 접수함`);
+      } else if (placed.BUY > 0) {
+        await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
+        log(`매수 스킵: ${usDate} 매수 ${placed.BUY}건이 이미 접수돼 있음`);
+        lines.push('매수 스킵 — 이미 접수됨');
+      } else if (await this.hasUnknownOpenOrder('BUY', runId)) {
+        lines.push('매수 스킵 — 기록에 없는 주문이 열려 있음');
       } else {
         // 가격 괴리로 인한 주문 거부(REJECTED) 대응(2026-09-15 실제 발생) — 현재가 대비
         // leg 가격이 너무 멀면 기준가 근처로 눌러서 접수. 실제 체결가는 recordFill()이
@@ -548,12 +766,13 @@ export class LaofusEngineService {
         const legs = computeBuyLocLegs(s, refPrice ?? undefined);
         if (legs.length === 0) {
           log('매수 판단: 오늘 걸 LOC 없음 (리버스모드 대상이거나 1주도 안 됨)');
+          await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
         } else {
           // 매도 leg가 아직 미회수 상태여도 평단가/별지점가 매수 leg는 무조건 접수한다 —
           // 매수는 매도 체결 여부와 무관하게 매일 정해진 대로 나가야 하는 게 원칙이라, 미회수
           // 매도 주문 때문에 매수까지 통째로 밀리면 안 된다는 방침(2026-09-16).
-          if (remainingPending > 0) {
-            await this.event('info', `체결 대기 주문 ${remainingPending}건 있지만 매수는 그대로 진행`, runId);
+          if (remainingPending.length > 0) {
+            await this.event('info', `체결 대기 주문 ${remainingPending.length}건 있지만 매수는 그대로 진행`, runId);
           }
           const orderLegs = legs.map((leg) => {
             const cap = refPrice !== null ? capBuyPrice(leg.price, refPrice) : { price: leg.price, capped: false };
@@ -574,52 +793,27 @@ export class LaofusEngineService {
             await this.event('error', `계좌 매수가능금액 $${bp} < 매수 LOC 합계 $${totalAmount} — 매수 스킵`, runId);
             lines.push('매수 스킵 — 매수가능금액 부족');
           } else {
-            const usDate = buyUsDate ?? kstDate();
             const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
-            let legIdx = 0;
-            for (const leg of orderLegs) {
-              legIdx += 1;
-              const kind = leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액';
-              const clientOrderId = `imu-${usDate.replaceAll('-', '')}-b${legIdx}`;
-              let placed: { orderId: string };
-              try {
-                placed = await this.toss.buyLoc(SYMBOL, String(leg.quantity), String(leg.orderPrice), clientOrderId);
-              } catch (e) {
-                // 기본 leg(별지점·평단) 실패는 런 전체 오류. 분할 사다리와, 현재가보다 20% 넘게 낮아 거부될 수 있는
-                // 기본 leg는 그 건만 건너뛰고 계속한다(매도 접수까지 멈추지 않게)
-                const tooLow = refPrice !== null && leg.orderPrice < belowDeviationPrice(refPrice);
-                if (!leg.ladder && !tooLow) throw e;
-                await this.event(
-                  'warn',
-                  `${kind} LOC 접수 실패(건너뜀): ${leg.quantity}주 @ $${leg.orderPrice} — ${e instanceof Error ? e.message : e}`,
-                  runId,
-                );
-                continue;
-              }
-              log(
-                `LOC 매수 접수: ${leg.quantity}주 @ $${leg.orderPrice}${leg.capped ? ` (원래 $${leg.price})` : ''} (${kind}) — ${placed.orderId}`,
-              );
-              await this.pendingRepo.save({
-                orderId: placed.orderId,
-                clientOrderId,
-                symbol: SYMBOL,
-                side: 'BUY',
-                kind,
-                tBefore: String(s.T),
-                tAfter: String(leg.ladder ? s.T : round4(s.T + (leg.halfStep ? 0.5 : 1))),
-                requestAmount: String(round2(leg.quantity * leg.orderPrice)),
-                requestQuantity: null,
-                cycleId: cycleRow?.id ?? 0,
-                status: 'PENDING',
-              });
-            }
-            await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
-            await this.event(
-              'info',
-              `LOC 매수 ${legs.length}건 접수 — 마감 시점 자동 판정, 다음날 개장 후 회수`,
-              runId,
+            const count = await this.placeOrders(
+              orderLegs.map((leg, i) => ({
+                side: 'BUY' as const,
+                kind: leg.ladder ? '분할' : leg.halfStep ? '절반' : '전액',
+                quantity: leg.quantity,
+                price: leg.orderPrice,
+                clientOrderId: `${today}b${i + 1}`,
+                tAfter: leg.ladder ? s.T : round4(s.T + (leg.halfStep ? 0.5 : 1)),
+                retry: refPrice === null || leg.orderPrice >= belowDeviationPrice(refPrice),
+              })),
+              { T: s.T, cycleId: cycleRow?.id ?? 0, runId, log },
             );
-            lines.push(`LOC 매수 ${legs.length}건 접수`);
+            if (count === 0) {
+              await this.event('error', '매수가 한 건도 접수되지 않음 — 다음 확인 때 다시 시도', runId);
+              lines.push('오류: 매수 접수 실패');
+            } else {
+              await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
+              await this.event('info', `LOC 매수 ${count}건 접수 — 마감 시점 자동 판정, 다음날 개장 후 회수`, runId);
+              lines.push(`LOC 매수 ${count}건 접수`);
+            }
           }
         }
       }
@@ -633,44 +827,37 @@ export class LaofusEngineService {
         const sellLegs = computeSellLocLegs(s);
         if (sellLegs.length === 0) {
           log('매도 판단: 오늘 걸 LOC 없음 (리버스모드 대상이거나 보유량 없음)');
-        } else if (remainingPending > 0) {
-          await this.event('warn', `체결 대기 주문 ${remainingPending}건 미회수 — 매도 LOC 스킵`, runId);
-          lines.push('매도 스킵 — 미회수 주문 존재');
-        } else {
-          const usDate = buyUsDate ?? kstDate();
-          const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
-          let legIdx = 0;
-          for (const leg of sellLegs) {
-            legIdx += 1;
-            const clientOrderId = `imu-${usDate.replaceAll('-', '')}-s${legIdx}`;
-            const isFinalSell = leg.kind === '전량매도';
-            const placed = isFinalSell
-              ? await this.toss.sellByLimit(SYMBOL, String(leg.quantity), String(leg.price), clientOrderId)
-              : await this.toss.sellLoc(SYMBOL, String(leg.quantity), String(leg.price), clientOrderId);
-            log(
-              `${isFinalSell ? '지정가' : 'LOC'} 매도 접수: ${leg.quantity}주 @ $${leg.price} (${leg.kind}) — ${placed.orderId}`,
-            );
-            await this.pendingRepo.save({
-              orderId: placed.orderId,
-              clientOrderId,
-              symbol: SYMBOL,
-              side: 'SELL',
-              kind: leg.kind,
-              tBefore: String(s.T),
-              tAfter: String(round4(s.T * (leg.kind === '쿼터매도' ? 0.75 : 0.25))),
-              requestAmount: null,
-              requestQuantity: String(leg.quantity),
-              cycleId: cycleRow?.id ?? 0,
-              status: 'PENDING',
-            });
-          }
           await this.stateRepo.update({ symbol: SYMBOL }, { lastSellDecisionUsDate: usDate });
-          await this.event(
-            'info',
-            `LOC 매도 ${sellLegs.length}건 접수 — 마감 시점 자동 판정, 다음날 개장 후 회수`,
-            runId,
+        } else if (placed.SELL > 0) {
+          await this.stateRepo.update({ symbol: SYMBOL }, { lastSellDecisionUsDate: usDate });
+          log(`매도 스킵: ${usDate} 매도 ${placed.SELL}건이 이미 접수돼 있음`);
+          lines.push('매도 스킵 — 이미 접수됨');
+        } else if (sellBlockers > 0) {
+          await this.event('warn', `체결 대기 주문 ${sellBlockers}건 미회수 — 매도 LOC 스킵`, runId);
+          lines.push('매도 스킵 — 미회수 주문 존재');
+        } else if (await this.hasUnknownOpenOrder('SELL', runId)) {
+          lines.push('매도 스킵 — 기록에 없는 주문이 열려 있음');
+        } else {
+          const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
+          const count = await this.placeOrders(
+            sellLegs.map((leg, i) => ({
+              side: 'SELL' as const,
+              kind: leg.kind,
+              quantity: leg.quantity,
+              price: leg.price,
+              clientOrderId: `${today}s${i + 1}`,
+              tAfter: round4(s.T * (leg.kind === '쿼터매도' ? 0.75 : 0.25)),
+            })),
+            { T: s.T, cycleId: cycleRow?.id ?? 0, runId, log },
           );
-          lines.push(`LOC 매도 ${sellLegs.length}건 접수`);
+          if (count === 0) {
+            await this.event('error', '매도가 한 건도 접수되지 않음 — 다음 확인 때 다시 시도', runId);
+            lines.push('오류: 매도 접수 실패');
+          } else {
+            await this.stateRepo.update({ symbol: SYMBOL }, { lastSellDecisionUsDate: usDate });
+            await this.event('info', `LOC 매도 ${count}건 접수 — 마감 시점 자동 판정, 다음날 개장 후 회수`, runId);
+            lines.push(`LOC 매도 ${count}건 접수`);
+          }
         }
       }
 
@@ -685,15 +872,18 @@ export class LaofusEngineService {
     }
   }
 
-  /** 직전 완결 일봉 종가(최신순) — 오늘(KST) 날짜 봉은 아직 안 끝났을 수 있어 뺀다 */
-  private async recentCloses(n: number): Promise<number[]> {
-    const today = kstDate();
+  /** 완결된 일봉(최신순) — before(미국 날짜) 이후 장은 아직 안 끝났거나 이제 열릴 장이라 뺀다 */
+  private async recentCandles(n: number, before: string): Promise<{ date: string; close: number }[]> {
     const { candles } = await this.toss.getCandles(SYMBOL, '1d', n + 3);
     return candles
-      .filter((c) => c.timestamp.slice(0, 10) !== today)
-      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
-      .slice(0, n)
-      .map((c) => Number(c.closePrice));
+      .map((c) => ({ date: c.timestamp.slice(0, 10), close: Number(c.closePrice) }))
+      .filter((c) => c.date < before)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, n);
+  }
+
+  private async recentCloses(n: number, before: string): Promise<number[]> {
+    return (await this.recentCandles(n, before)).map((c) => c.close);
   }
 
   /**
@@ -710,10 +900,12 @@ export class LaofusEngineService {
     runId: string,
     log: (m: string) => void,
     lines: string[],
-    remainingPending: number,
+    sellBlockers: number,
     buyUsDate: string | null,
+    placed: { BUY: number; SELL: number },
   ): Promise<string[]> {
-    const closes = await this.recentCloses(REVERSE_STAR_DAYS);
+    const usDate = buyUsDate ?? kstDate();
+    const closes = await this.recentCloses(REVERSE_STAR_DAYS, usDate);
     const star = reverseStarPrice(closes);
     if (star === null) {
       await this.event(
@@ -731,14 +923,7 @@ export class LaofusEngineService {
     );
 
     if (row.reverseFirstSold && shouldExitReverse(lastClose, s.avgPrice)) {
-      if (opts.live) {
-        await this.stateRepo.update({ symbol: SYMBOL }, { modePrompt: 'exit-reverse' });
-        await this.event(
-          'warn',
-          `리버스 복귀 조건 충족(종가 $${lastClose} > 평단×0.8 $${reverseExitPrice(s.avgPrice)}) — 일반모드 복귀 확인 필요. 확인 전까지 새 주문 없음`,
-          runId,
-        );
-      }
+      if (opts.live) await this.promptExitReverse(lastClose, s.avgPrice, runId);
       lines.push('리버스 복귀 조건 충족 — 일반모드 복귀 확인 대기');
       return lines;
     }
@@ -752,15 +937,22 @@ export class LaofusEngineService {
     const buyOrders = legs.buy.map((l) => ({ ...l, orderPrice: capBuyPrice(l.price, refPrice).price }));
 
     if (!opts.live) {
-      for (const l of sellOrders) log(`[dry] LOC 매도 예정: ${l.quantity}주 @ $${l.orderPrice} (${l.kind})`);
-      for (const l of buyOrders) log(`[dry] LOC 매수 예정: ${l.quantity}주 @ $${l.orderPrice} (${l.kind})`);
+      if (placed.SELL > 0) log(`매도 ${placed.SELL}건은 이미 접수돼 또 내지 않음`);
+      if (placed.BUY > 0) log(`매수 ${placed.BUY}건은 이미 접수돼 또 내지 않음`);
+      for (const l of placed.SELL > 0 ? [] : sellOrders)
+        log(`[dry] LOC 매도 예정: ${l.quantity}주 @ $${l.orderPrice} (${l.kind})`);
+      for (const l of placed.BUY > 0 ? [] : buyOrders)
+        log(`[dry] LOC 매수 예정: ${l.quantity}주 @ $${l.orderPrice} (${l.kind})`);
       if (sellOrders.length + buyOrders.length === 0) log('[dry] 오늘 걸 리버스 주문 없음');
       lines.push('dry-run — 주문 미실행');
       return lines;
     }
 
-    const usDate = buyUsDate ?? kstDate();
     const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
+    const ctx: PlaceContext = { T: s.T, cycleId: cycleRow?.id ?? 0, runId, log };
+    const prefix = `imu-${usDate.replaceAll('-', '')}-`;
+    const markSell = () => this.stateRepo.update({ symbol: SYMBOL }, { lastSellDecisionUsDate: usDate });
+    const markBuy = () => this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
 
     // ── 매도
     if (!opts.force && !buyUsDate) {
@@ -769,44 +961,55 @@ export class LaofusEngineService {
       log(`리버스 매도 스킵: 오늘(${buyUsDate}) 이미 접수함`);
     } else if (sellOrders.length === 0) {
       log('리버스 매도: 보유 ÷ 10이 0주 — 매도 없음');
-    } else if (remainingPending > 0) {
-      await this.event('warn', `체결 대기 주문 ${remainingPending}건 미회수 — 리버스 매도 스킵`, runId);
+      await markSell();
+    } else if (placed.SELL > 0) {
+      log(`리버스 매도 스킵: ${usDate} 매도 ${placed.SELL}건이 이미 접수돼 있음`);
+      lines.push('리버스 매도 스킵 — 이미 접수됨');
+      await markSell();
+    } else if (sellBlockers > 0) {
+      await this.event('warn', `체결 대기 주문 ${sellBlockers}건 미회수 — 리버스 매도 스킵`, runId);
       lines.push('리버스 매도 스킵 — 미회수 주문 존재');
+    } else if (await this.hasUnknownOpenOrder('SELL', runId)) {
+      lines.push('리버스 매도 스킵 — 기록에 없는 주문이 열려 있음');
     } else {
-      let idx = 0;
-      for (const l of sellOrders) {
-        idx += 1;
-        const clientOrderId = `imu-${usDate.replaceAll('-', '')}-rs${idx}`;
-        const placed = await this.toss.sellLoc(SYMBOL, String(l.quantity), String(l.orderPrice), clientOrderId);
-        log(`LOC 매도 접수: ${l.quantity}주 @ $${l.orderPrice} (${l.kind}) — ${placed.orderId}`);
-        await this.pendingRepo.save({
-          orderId: placed.orderId,
-          clientOrderId,
-          symbol: SYMBOL,
-          side: 'SELL',
+      const count = await this.placeOrders(
+        sellOrders.map((l, i) => ({
+          side: 'SELL' as const,
           kind: l.kind,
-          tBefore: String(s.T),
-          tAfter: String(reverseTAfterFill(l.kind, s.T)),
-          requestAmount: null,
-          requestQuantity: String(l.quantity),
-          cycleId: cycleRow?.id ?? 0,
-          status: 'PENDING',
-        });
+          quantity: l.quantity,
+          price: l.orderPrice,
+          clientOrderId: `${prefix}rs${i + 1}`,
+          tAfter: reverseTAfterFill(l.kind, s.T),
+        })),
+        ctx,
+      );
+      if (count === 0) {
+        await this.event('error', '리버스 매도가 접수되지 않음 — 다음 확인 때 다시 시도', runId);
+        lines.push('오류: 리버스 매도 접수 실패');
+      } else {
+        await markSell();
+        await this.event('info', `리버스 LOC 매도 ${count}건 접수`, runId);
+        lines.push(`리버스 LOC 매도 ${count}건 접수`);
       }
-      await this.stateRepo.update({ symbol: SYMBOL }, { lastSellDecisionUsDate: usDate });
-      await this.event('info', `리버스 LOC 매도 ${sellOrders.length}건 접수`, runId);
-      lines.push(`리버스 LOC 매도 ${sellOrders.length}건 접수`);
     }
 
     // ── 매수 (첫매도 체결 전에는 없음)
     if (!row.reverseFirstSold) {
       log('리버스 첫날 — 매수 없음(첫매도 체결 후부터 쿼터매수)');
+      await markBuy();
     } else if (!opts.force && !buyUsDate) {
       log('리버스 매수 스킵: 오늘은 미국 정규장 휴장일');
     } else if (!opts.force && row.lastBuyDecisionUsDate === buyUsDate) {
       log(`리버스 매수 스킵: 오늘(${buyUsDate}) 이미 접수함`);
     } else if (buyOrders.length === 0) {
       log(`리버스 매수: 쿼터매수액 $${round2(s.cash / 4)}로 별지점에서 1주도 못 삼 — 매수 없음`);
+      await markBuy();
+    } else if (placed.BUY > 0) {
+      log(`리버스 매수 스킵: ${usDate} 매수 ${placed.BUY}건이 이미 접수돼 있음`);
+      lines.push('리버스 매수 스킵 — 이미 접수됨');
+      await markBuy();
+    } else if (await this.hasUnknownOpenOrder('BUY', runId)) {
+      lines.push('리버스 매수 스킵 — 기록에 없는 주문이 열려 있음');
     } else {
       const total = worstCaseLocSpend(buyOrders);
       const bp = Number(await this.toss.getBuyingPower('USD'));
@@ -814,40 +1017,26 @@ export class LaofusEngineService {
         await this.event('error', `계좌 매수가능금액 $${bp} < 리버스 매수 LOC 합계 $${total} — 매수 스킵`, runId);
         lines.push('리버스 매수 스킵 — 매수가능금액 부족');
       } else {
-        let idx = 0;
-        for (const l of buyOrders) {
-          idx += 1;
-          const clientOrderId = `imu-${usDate.replaceAll('-', '')}-rb${idx}`;
-          let placed: { orderId: string };
-          try {
-            placed = await this.toss.buyLoc(SYMBOL, String(l.quantity), String(l.orderPrice), clientOrderId);
-          } catch (e) {
-            if (l.kind !== '리버스분할' && l.orderPrice >= belowDeviationPrice(refPrice)) throw e;
-            await this.event(
-              'warn',
-              `${l.kind} LOC 접수 실패(건너뜀): ${l.quantity}주 @ $${l.orderPrice} — ${e instanceof Error ? e.message : e}`,
-              runId,
-            );
-            continue;
-          }
-          log(`LOC 매수 접수: ${l.quantity}주 @ $${l.orderPrice} (${l.kind}) — ${placed.orderId}`);
-          await this.pendingRepo.save({
-            orderId: placed.orderId,
-            clientOrderId,
-            symbol: SYMBOL,
-            side: 'BUY',
+        const count = await this.placeOrders(
+          buyOrders.map((l, i) => ({
+            side: 'BUY' as const,
             kind: l.kind,
-            tBefore: String(s.T),
-            tAfter: String(reverseTAfterFill(l.kind, s.T)),
-            requestAmount: String(round2(l.quantity * l.orderPrice)),
-            requestQuantity: null,
-            cycleId: cycleRow?.id ?? 0,
-            status: 'PENDING',
-          });
+            quantity: l.quantity,
+            price: l.orderPrice,
+            clientOrderId: `${prefix}rb${i + 1}`,
+            tAfter: reverseTAfterFill(l.kind, s.T),
+            retry: l.orderPrice >= belowDeviationPrice(refPrice),
+          })),
+          ctx,
+        );
+        if (count === 0) {
+          await this.event('error', '리버스 매수가 한 건도 접수되지 않음 — 다음 확인 때 다시 시도', runId);
+          lines.push('오류: 리버스 매수 접수 실패');
+        } else {
+          await markBuy();
+          await this.event('info', `리버스 LOC 매수 ${count}건 접수`, runId);
+          lines.push(`리버스 LOC 매수 ${count}건 접수`);
         }
-        await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
-        await this.event('info', `리버스 LOC 매수 ${buyOrders.length}건 접수`, runId);
-        lines.push(`리버스 LOC 매수 ${buyOrders.length}건 접수`);
       }
     }
     return lines;
@@ -873,7 +1062,12 @@ export class LaofusEngineService {
     remainingPending: number,
     buyUsDate: string | null,
     row: LaofusEngineState,
+    already: { BUY: number; SELL: number },
   ): Promise<string[]> {
+    const usDate = buyUsDate ?? kstDate();
+    // 첫 매수 날은 팔 것이 없으므로 매도도 접수한 것으로 표시한다(놓친 접수로 보고 다시 돌지 않게)
+    const markPlaced = () =>
+      this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate, lastSellDecisionUsDate: usDate });
     if (!opts.force && !buyUsDate) {
       log('사이클시작 매수 스킵: 오늘은 미국 정규장 휴장일');
       lines.push('사이클시작 매수 스킵 — 휴장일');
@@ -884,12 +1078,19 @@ export class LaofusEngineService {
       lines.push('사이클시작 매수 스킵 — 오늘 이미 접수');
       return lines;
     }
+    if (already.BUY > 0) {
+      if (opts.live) await markPlaced();
+      log(`사이클시작 매수 스킵: ${usDate} 매수 ${already.BUY}건이 이미 접수돼 있음`);
+      lines.push('사이클시작 매수 스킵 — 이미 접수됨');
+      return lines;
+    }
 
     // 문서 원칙("전날종가+10%")대로 전일 종가를 기준가로 쓴다 — 장중 현재가를 쓰면 그날 가격이
     // 더 흘러내릴수록 우리 주문가(제출 시점 가격 기준 고정)와 실제 마감가의 괴리가 계속 벌어져
     // 마감 판정 때 거부당할 위험이 커진다(2026-09-23 실제 발견). 전일 종가는 하루 동안 안 바뀌는
     // 고정값이라, 토스가 실제로 비교하는 기준("전일 종가와의 괴리")과 항상 같은 기준점을 쓰게 된다.
-    const refPrice = opts.injectedPrice !== null && !opts.live ? opts.injectedPrice : await this.getPreviousClose();
+    const refPrice =
+      opts.injectedPrice !== null && !opts.live ? opts.injectedPrice : await this.getPreviousClose(usDate);
     const legs = computeCycleStartLegs(computeIndicators({ ...s, T: 0 }).oneBuyAmount, refPrice);
     const [main, ...ladder] = legs;
     const totalAmount = worstCaseLocSpend(legs.map((l) => ({ orderPrice: l.price, quantity: l.quantity })));
@@ -908,6 +1109,10 @@ export class LaofusEngineService {
       lines.push('신규 주문 스킵 — 미회수 주문 존재');
       return lines;
     }
+    if (await this.hasUnknownOpenOrder('BUY', runId)) {
+      lines.push('신규 주문 스킵 — 기록에 없는 주문이 열려 있음');
+      return lines;
+    }
     const bp = Number(await this.toss.getBuyingPower('USD'));
     if (bp < totalAmount) {
       await this.event('error', `계좌 매수가능금액 $${bp} < 주문금액 $${totalAmount} — 주문 중단`, runId);
@@ -915,45 +1120,28 @@ export class LaofusEngineService {
       return lines;
     }
 
-    const usDate = buyUsDate ?? kstDate();
     const cycleRow = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: s.cycle } });
     // 취소 후 같은 날 재주문 시 토스가 동일 clientOrderId 재사용을 거부하므로(idempotency-key-conflict,
     // 2026-09-23 실제 발생) 날짜 뒤에 짧은 무작위 suffix를 붙여 매 시도마다 고유하게 만든다.
     const suffix = randomUUID().slice(0, 6);
-    let placedCount = 0;
     // 큰수매수를 먼저 접수한다 — 회수도 id 순서라 T가 1이 된 뒤 분할 체결(T 유지)이 반영된다
-    for (const [i, leg] of legs.entries()) {
-      const kind = leg.ladder ? '분할' : '사이클시작';
-      const clientOrderId = `imu-${usDate.replaceAll('-', '')}-cyc${leg.ladder ? i : ''}-${suffix}`;
-      let placed: { orderId: string };
-      try {
-        placed = await this.toss.buyLoc(SYMBOL, String(leg.quantity), String(leg.price), clientOrderId);
-      } catch (e) {
-        if (!leg.ladder) throw e;
-        await this.event(
-          'warn',
-          `분할 LOC 접수 실패(건너뜀): ${leg.quantity}주 @ $${leg.price} — ${e instanceof Error ? e.message : e}`,
-          runId,
-        );
-        continue;
-      }
-      placedCount += 1;
-      log(`LOC 매수 접수: ${leg.quantity}주 @ $${leg.price} (${kind}) — ${placed.orderId}`);
-      await this.pendingRepo.save({
-        orderId: placed.orderId,
-        clientOrderId,
-        symbol: SYMBOL,
-        side: 'BUY',
-        kind,
-        tBefore: String(s.T),
-        tAfter: '1',
-        requestAmount: String(round2(leg.quantity * leg.price)),
-        requestQuantity: null,
-        cycleId: cycleRow?.id ?? 0,
-        status: 'PENDING',
-      });
+    const placedCount = await this.placeOrders(
+      legs.map((leg, i) => ({
+        side: 'BUY' as const,
+        kind: leg.ladder ? '분할' : '사이클시작',
+        quantity: leg.quantity,
+        price: leg.price,
+        clientOrderId: `imu-${usDate.replaceAll('-', '')}-cyc${leg.ladder ? i : ''}-${suffix}`,
+        tAfter: 1,
+      })),
+      { T: s.T, cycleId: cycleRow?.id ?? 0, runId, log },
+    );
+    if (placedCount === 0) {
+      await this.event('error', '첫 매수가 한 건도 접수되지 않음 — 다음 확인 때 다시 시도', runId);
+      lines.push('오류: 첫 매수 접수 실패');
+      return lines;
     }
-    await this.stateRepo.update({ symbol: SYMBOL }, { lastBuyDecisionUsDate: usDate });
+    await markPlaced();
     await this.event(
       'info',
       `LOC 매수 ${placedCount}건 접수 — 마감 시점 자동 판정, 다음날 개장 후 회수 (${desc})`,

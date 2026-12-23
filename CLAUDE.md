@@ -67,14 +67,14 @@ holyseed/
 - nginx(ad 도메인): `/api/ad/vr`·`/api/laofus`는 8001(laofus-backend, 실주문 프로세스), 나머지 `/api`는 8000. 그래서 VR·라오어 응답을 바꾸면 laofus-backend도 다시 띄워야 반영된다.
 
 ### 라오어 (SOXL 무한매수법) — 2026-07-15부터 LIVE
-- pm2 `laofus-backend`(8001)가 토스증권 Open API로 실주문을 낸다. 평일 미국 동부 20:00(`LAOFUS_LEGS_CRON_ET`, KST 여름 09:00·겨울 10:00 — 토스 주문 시작 시각) 하루 한 번 스탠딩 LOC 주문을 접수한다. 접수 뒤 가격이 크게 움직여 증권사가 취소한 주문은 개장 10분 뒤부터 마감 30분 전까지 30분마다(`laofus-reconcile-open`, `laofus-recheck-1`·`-2`) 확인해 다시 건다(매수는 현재가 +20% 이하, 매도는 −20% 이상). 토스 앱에서 직접 취소한 주문도 다시 걸리므로, 정말 취소하려면 먼저 앱 운영에서 일시정지한다.
+- pm2 `laofus-backend`(8001)가 토스증권 Open API로 실주문을 낸다. 평일 미국 동부 20:00(`LAOFUS_LEGS_CRON_ET`, KST 여름 09:00·겨울 10:00 — 토스 주문 시작 시각) 하루 한 번 스탠딩 LOC 주문을 접수한다. 접수 뒤 가격이 크게 움직여 증권사가 취소한 주문은 개장 10분 뒤부터 마감 30분 전까지 30분마다(`laofus-reconcile-open`, `laofus-recheck-1`·`-2`) 확인해 다시 건다(매수는 현재가 +20% 이하, 매도는 −20% 이상). 토스 앱에서 직접 취소한 주문도 다시 걸리므로, 정말 취소하려면 먼저 앱 운영에서 일시정지한다. 접수가 실패했거나 모드 확인을 기다리느라 넘어간 날은 `laofus-catch-up-1`·`-2`가 30분마다 확인해 다시 접수한다(`runIfMissed`).
 - VR(TQQQ 밸류 리밸런싱, `ad/modules/vr`)도 같은 토스 계좌·토큰을 쓰므로 같은 프로세스에서 돈다(별도 pm2 앱으로 나누면 토큰이 경합한다).
 - `.env`는 늘 `LAOFUS_LIVE=false`/`LAOFUS_SCHEDULER=false`(안전 기본값)이고, LIVE는 pm2 env로만 켠다. 원본 정의는 `ecosystem.config.js`의 laofus-backend 하나다. CI 배포는 이걸 `--env production`으로, 수동 재기동용 `ecosystem.local.config.js`는 이걸 그대로 가져와 같은 env(production, `DB_DATABASE=holyseed` 고정)로 띄운다. 로그는 `~/production/logs/laofus-out-<pm2 id>.log`·`laofus-error-<pm2 id>.log`(가장 최근 파일).
 - 수동 재기동은 `cd holyseed-backend` 안에서 `yarn workspace @holyseed/backend build && pm2 delete laofus-backend && pm2 start ecosystem.local.config.js --only laofus-backend`. 단순 `pm2 restart`는 캐시된 옛 env를 재사용해 LIVE가 조용히 꺼질 수 있고(2026-07-23 발생), 저장소 루트에서 실행하면 start가 실패해 엔진이 내려간다.
 - 완료 기준: `curl localhost:8001/health` 200, `pm2 env <id>`에서 `LAOFUS_LIVE`·`LAOFUS_SCHEDULER`가 `true`.
 - 잔금은 `laofus.engine_state.cash` 기준(계좌 예수금 아님). 계좌와 DB 보유수량이 다르면 엔진이 주문을 멈춘다.
 - 앱 운영 화면(2026-12-07): 무한매수 개요 [운영 ›]에서 일시정지/재개·사이클 종료·새 사이클·지금 실행. `/api/laofus/ops/*`(소유자 전용, `services/ops.service.ts`)가 미리보기(계좌 점검) → 확인 → 실행 순으로 돌고 실행 때 다시 점검한다. 일시정지 = `engine_state.paused`(체결 회수만). 새 사이클 최소 원금 = SOXL 현재가 × 48, 예수금 − 원금이 VR Pool보다 작으면 거부. VR은 앱 "지금 실행"이 없다(예약 실행 + V 갱신만). V 갱신은 종료일 종가가 확정되는 종료 다음 날 KST 10:00부터 된다.
-- 리버스모드(2026-12-21, `core/reverse.ts`): T>19 소진 시 엔진이 `engine_state.mode_prompt='enter-reverse'`를 남기고 주문을 멈춘다. 앱 운영 [모드 전환 확인]으로 `mode='reverse'`가 되면 첫날 보유÷10을 기준가×0.8 LOC로 매도(토스에 장마감 시장가가 없어 대용), 이후 직전 5거래일 종가 평균 별지점 LOC로 ÷10 매도 + 잔금÷4 쿼터매수. 직전 종가 > 평단×0.8이면 `exit-reverse`로 다시 멈추고 확인 후 일반모드(T 유지). 끝낸 사이클은 [사이클 이어가기]로 T·보유·평단 그대로 잔금만 다시 넣어 연다.
+- 리버스모드(2026-12-21, `core/reverse.ts`): T>19 소진 시 마감 직후 회수(ET 16:10)에서 `engine_state.mode_prompt='enter-reverse'`를 남기고 주문을 멈춘다. 앱 운영 [모드 전환 확인]으로 `mode='reverse'`가 되면 첫날 보유÷10을 기준가×0.8 LOC로 매도(토스에 장마감 시장가가 없어 대용), 이후 직전 5거래일 종가 평균 별지점 LOC로 ÷10 매도 + 잔금÷4 쿼터매수. 직전 종가 > 평단×0.8이면 `exit-reverse`로 다시 멈추고 확인 후 일반모드(T 유지). 끝낸 사이클은 [사이클 이어가기]로 T·보유·평단 그대로 잔금만 다시 넣어 연다.
 - 실제 사이클 적용·실주문 버튼은 사용자가 앱에서 직접 누른다.
 - 방법론·운용 규칙·원문과 다른 점·지난 사고: `docs/laofus/README.md`. `yarn laofus:seed`는 사이클·체결·엔진 상태를 모두 지우고 2026-07 데이터를 넣으므로 운영 DB에 쓰지 않는다.
 

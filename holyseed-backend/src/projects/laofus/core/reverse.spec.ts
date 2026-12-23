@@ -69,4 +69,14 @@ describe('리버스모드 (20분할)', () => {
     expect(r.buy).toEqual([]);
     expect(r.sell[0]?.quantity).toBe(5);
   });
+
+  it('급락해 별지점이 현재가 +20%보다 비싸면 그 위 단까지 합쳐 건다', () => {
+    const r = computeReverseLegs(
+      { T: 18, quantity: 180, avgPrice: 90, cash: 2177.88 },
+      { firstSold: true, refPrice: 30, star: 48.62 },
+    );
+    // 쿼터매수액 $544.47 ÷ 큰수 $36 = 15주, 분할은 16번째 주($34.03)부터
+    expect(r.buy[0]).toEqual({ price: 48.61, quantity: 15, kind: '리버스매수' });
+    expect(r.buy[1]).toEqual({ price: 34.03, quantity: 1, kind: '리버스분할' });
+  });
 });

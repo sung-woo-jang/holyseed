@@ -76,7 +76,37 @@ describe('computeBuyLocLegs — 1회매수금 ÷ 종가 규칙', () => {
   it('현재가를 주면 -20% 아래 분할 단은 걸지 않는다', () => {
     // 기준가 103.99 → 하한 83.19: 83.34(5번째)까지만, 69.45(6번째)부터 제외
     const ladder = computeBuyLocLegs(firstHalf, 103.99).filter((l) => l.ladder);
-    expect(ladder.map((l) => l.price)).toEqual([138.9, 104.17, 83.34]);
+    // 큰수(+20%) 124.79보다 비싼 138.9 단은 평단 leg에 합쳐진다
+    expect(ladder.map((l) => l.price)).toEqual([104.17, 83.34]);
+  });
+
+  it('큰수 매수: 큰수보다 비싼 단의 수량을 합치고 그 아래로 1주씩 (<큰수 매수> 문서 예시: $33.33에 30개)', () => {
+    // 문서 표: ★ $41.34 × 12, 평단 $39.71 × 13, 분할 $38.46 …
+    const s: ImuState = { cycle: 1, T: 7.935, quantity: 280, avgPrice: 39.71, cash: 12065, principal: 20000 };
+    expect(computeBuyLocLegs(s).map((l) => [l.price, l.quantity])).toEqual(
+      expect.arrayContaining([
+        [41.34, 12],
+        [39.71, 13],
+        [38.46, 1],
+        [33.33, 1],
+      ]),
+    );
+    const ref = 33.33 / 1.2;
+    const legs = computeBuyLocLegs(s, ref).map((l) => ({ ...l, price: capBuyPrice(l.price, ref).price }));
+    expect(legs.filter((l) => l.price === 33.33).reduce((a, l) => a + l.quantity, 0)).toBe(30);
+    expect(legs.filter((l) => l.ladder).map((l) => [l.price, l.quantity])).toEqual(
+      [32.26, 31.25, 30.3, 29.41, 28.57, 27.78, 27.03, 26.32].map((p) => [p, 1]),
+    );
+  });
+
+  it('큰수 매수: 급락해도 종가마다 1회매수금만큼 사고 넘겨 쓰지 않는다 (2026-12-23 실제 상태)', () => {
+    const s: ImuState = { cycle: 2, T: 18.875, quantity: 72, avgPrice: 89.1143, cash: 617.11, principal: 7000 };
+    const amount = 548.54;
+    const legs = computeBuyLocLegs(s, 38.87).map((l) => ({ ...l, price: capBuyPrice(l.price, 38.87).price }));
+    for (const close of [46.64, 45, 38, 34, 32, 31.1]) {
+      const qty = legs.filter((l) => l.price >= close).reduce((a, l) => a + l.quantity, 0);
+      expect({ close, qty }).toEqual({ close, qty: Math.floor(amount / close) });
+    }
   });
 
   it('분할 leg는 모두 별지점·평단 leg보다 아래 가격', () => {

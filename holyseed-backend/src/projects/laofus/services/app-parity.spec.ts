@@ -120,6 +120,7 @@ function makeEngine(s: ImuState, price: number, reverse?: { firstSold: boolean; 
     getUsMarketCalendar: () => Promise.resolve({ previousBusinessDay: US_DAY, today: US_DAY, nextBusinessDay: US_DAY }),
     getPrice: () => Promise.resolve({ lastPrice: String(price) }),
     getBuyingPower: () => Promise.resolve('100000000'),
+    getOrders: () => Promise.resolve({ orders: [] }),
     getCandles: () =>
       Promise.resolve({
         candles: (reverse?.closes ?? []).map((c, i) => ({

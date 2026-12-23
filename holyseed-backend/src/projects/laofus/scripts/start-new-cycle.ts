@@ -95,6 +95,10 @@ async function main() {
       cash: String(principalArg),
       principal: String(principalArg),
       cycleDone: false,
+      // 지난 사이클의 리버스 상태를 물려받지 않는다
+      mode: 'normal',
+      reverseFirstSold: false,
+      modePrompt: null,
       lastBuyDecisionUsDate: null,
       lastSellDecisionUsDate: null,
     },

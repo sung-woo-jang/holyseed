@@ -135,7 +135,11 @@ const LADDER_STEPS = 8;
  * - 그 아래 분할: (기본 leg 총 수량 + k)번째 주를 1회매수금 ÷ 그 주 수 가격에 1주씩 (T는 안 올림)
  * 종가 p에서 체결되는 leg는 한도가 ≥ p인 것뿐이라 체결 주 수는 floor(1회매수금/p)이고 쓰는 돈은 1회매수금 이하다.
  *
- * refPrice(현재가)를 주면 증권사 괴리 한도(-20%) 아래로 내려가는 분할 단은 아예 걸지 않는다 —
+ * 큰수 매수: refPrice(현재가)를 주면 증권사 괴리 한도(+20%, "큰수")보다 비싼 단의 수량을 모두 기본 leg에 합친다
+ * (<큰수 매수> 문서 2번 — 큰수 위의 개수를 다 더해 큰수에 걸고, 그 아래로 1개씩). 분할 단은 큰수 아래에서 시작하므로
+ * 급락 뒤에도 8단이 모두 실제로 살 수 있는 가격에 깔린다. 주문가를 큰수로 낮추는 일은 capBuyPrice가 한다.
+ *
+ * refPrice를 주면 증권사 괴리 한도(-20%) 아래로 내려가는 분할 단은 아예 걸지 않는다 —
  * 한도가를 올려 걸면 더 높은 종가에서도 체결돼 1회매수금을 넘겨 사게 되므로 누르지 않고 뺀다.
  */
 export function computeBuyLocLegs(s: ImuState, refPrice?: number): BuyLocLeg[] {
@@ -161,6 +165,13 @@ export function computeBuyLocLegs(s: ImuState, refPrice?: number): BuyLocLeg[] {
   }
 
   if (ind.oneBuyAmount <= 0) return legs;
+  const last = legs[legs.length - 1]!;
+  if (refPrice !== undefined) {
+    const bigNumber = capBuyPrice(Infinity, refPrice).price;
+    const total = legs.reduce((a, l) => a + l.quantity, 0);
+    // 기본 leg가 모두 큰수보다 비쌀 때만 — 하나라도 아래면 분할 단은 원래 큰수 아래에 있다
+    if (last.price > bigNumber) last.quantity += Math.max(0, Math.floor(ind.oneBuyAmount / bigNumber) - total);
+  }
   const lowerBound = refPrice !== undefined ? round2(refPrice * (1 - MAX_PRICE_DEVIATION_PCT / 100)) : 0;
   const baseQty = legs.reduce((a, l) => a + l.quantity, 0);
   return [...legs, ...ladderLegs(ind.oneBuyAmount, baseQty, lowerBound)];
@@ -287,7 +298,8 @@ export function canceledOrdersToReplace<T extends { id: number; clientOrderId: s
       }),
     );
     targets.push({
-      original: group.find((r) => r.clientOrderId === root) ?? group[0]!,
+      // 전부 취소된 뒤 [지금 실행]으로 새로 냈으면 같은 번호가 둘일 수 있다 — 나중 것이 기준
+      original: group.filter((r) => r.clientOrderId === root).pop() ?? group[0]!,
       last,
       clientOrderId: `${root}-r${attempt === 0 ? '' : attempt + 1}`,
     });

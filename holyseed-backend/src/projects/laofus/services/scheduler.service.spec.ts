@@ -55,21 +55,29 @@ describe('장중 취소 주문 재확인', () => {
       ...['00:10', '00:40', '01:10', '01:40', '02:10', '02:40', '03:10', '03:40', '04:10', '04:40'],
       ...['05:10', '05:30'],
     ]);
+    // 접수 10분 뒤부터 개장 전까지는 놓친 접수만 확인한다
+    expect(kstSlot(new Date(mod.get(LaofusSchedulerService).getNextCatchUp()))).toBe('00:10');
+    jest.setSystemTime(new Date('2026-12-24T10:00:30+09:00'));
+    expect(kstSlot(registry.getCronJob('laofus-catch-up-1').nextDate().toJSDate())).toBe('10:10');
     await mod.close();
   });
 
   it('실주문·스케줄러가 켜져 있을 때만 다시 건다', async () => {
     const reconcileOnly = jest.fn(() => Promise.resolve([]));
-    const svc = new LaofusSchedulerService({ reconcileOnly } as never, {} as never);
+    const runIfMissed = jest.fn(() => Promise.resolve());
+    const svc = new LaofusSchedulerService({ reconcileOnly, runIfMissed } as never, {} as never);
     process.env.LAOFUS_LIVE = 'false';
     process.env.LAOFUS_SCHEDULER = 'true';
     await svc.recheckCanceled();
     process.env.LAOFUS_LIVE = 'true';
     process.env.LAOFUS_SCHEDULER = 'false';
     await svc.recheckCanceledLast();
+    await svc.catchUpBeforeOpen();
     expect(reconcileOnly).not.toHaveBeenCalled();
+    expect(runIfMissed).not.toHaveBeenCalled();
     process.env.LAOFUS_SCHEDULER = 'true';
     await svc.recheckCanceledLast();
     expect(reconcileOnly).toHaveBeenCalledWith({ replaceCanceled: true, quiet: true });
+    expect(runIfMissed).toHaveBeenCalledTimes(1);
   });
 });

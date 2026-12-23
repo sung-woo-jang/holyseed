@@ -129,6 +129,7 @@ export interface SellLocLeg {
  * - 전반전(T<SPLITS/2): 별지점 leg = floor(1회매수금/2 ÷ 별지점가), 평단 leg = floor(1회매수금 ÷ 평단) − 별지점 leg
  * - 후반전: 별지점 leg = floor(1회매수금 ÷ 별지점가)
  * - 그 아래 분할: (기본 leg 총 수량 + k)번째 주를 1회매수금 ÷ 주 수 가격에 1주씩 (T 안 올림)
+ * - 큰수 매수: refPrice(현재가)를 주면 +20%보다 비싼 단의 수량을 모두 기본 leg에 합친다(분할은 그 아래에서 시작)
  * refPrice(현재가)를 주면 −20% 아래로 내려가는 분할 단은 걸지 않는다.
  */
 export function computeBuyLocLegs(s: ImuState, refPrice?: number): BuyLocLeg[] {
@@ -152,6 +153,12 @@ export function computeBuyLocLegs(s: ImuState, refPrice?: number): BuyLocLeg[] {
   }
 
   if (ind.oneBuyAmount <= 0) return legs;
+  const last = legs[legs.length - 1]!;
+  if (refPrice !== undefined) {
+    const bigNumber = round2(refPrice * 1.2);
+    const total = legs.reduce((a, l) => a + l.quantity, 0);
+    if (last.price > bigNumber) last.quantity += Math.max(0, Math.floor(ind.oneBuyAmount / bigNumber) - total);
+  }
   const lowerBound = refPrice !== undefined ? round2(refPrice * 0.8) : 0;
   const baseQty = legs.reduce((a, l) => a + l.quantity, 0);
   for (let k = baseQty + 1; k <= baseQty + 8; k++) {

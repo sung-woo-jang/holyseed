@@ -216,6 +216,20 @@ export class LaofusOpsService {
       preview.nextRunAt = this.nextRunAt();
     }
 
+    if (action === 'run') {
+      const usDate = await this.engine.currentOrderDate();
+      const placed = usDate ? await this.engine.placedSides(usDate) : { BUY: 0, SELL: 0 };
+      checks.push({
+        key: 'notPlaced',
+        ok: placed.BUY === 0 || placed.SELL === 0,
+        label: '아직 안 낸 주문 있음',
+        detail:
+          placed.BUY + placed.SELL === 0
+            ? '오늘 낸 주문 없음'
+            : `이미 매수 ${placed.BUY}건·매도 ${placed.SELL}건 접수 — 같은 방향은 또 내지 않음`,
+      });
+    }
+
     if (action === 'run' && opts.dryRun !== false && checks.every((c) => c.ok)) {
       // 실제 주문 없이 엔진을 그대로 돌려 낼 주문 줄을 얻는다(체결 회수는 평소처럼 반영됨)
       lines = await this.engine.run({ live: false, force: true, injectedPrice: null });
@@ -280,7 +294,7 @@ export class LaofusOpsService {
         exitPrice: reverseExitPrice(avg),
         firstSellQty: Math.floor(qty / 10),
         nextBuyAmount: t < 20 ? round2(cash / (20 - t)) : null,
-        nextRunAt: this.nextRunAt(),
+        nextRunAt: await this.nextRunAfterConfirm(state),
       });
     }
 
@@ -464,7 +478,7 @@ export class LaofusOpsService {
   }
 
   private async doResume() {
-    await this.stateRepo.update({ symbol: SYMBOL }, { paused: false });
+    await this.stateRepo.update({ symbol: SYMBOL }, { paused: false, ...(await this.skipTodayPatch()) });
     await this.appEvent('info', '[앱] 재개 — 다음 실행부터 주문');
     return { message: '재개했어요' };
   }
@@ -513,6 +527,7 @@ export class LaofusOpsService {
     };
     const state = await this.getState();
     const today = kstDate();
+    const skipToday = await this.skipTodayPatch();
     await this.ds.transaction(async (m) => {
       // 종료 처리 없이 남아 있는 열린 사이클이 있으면 같은 공식으로 닫는다(정상 흐름에선 없음)
       const open = await m
@@ -546,8 +561,13 @@ export class LaofusOpsService {
           avgPrice: String(pv.carryAvg),
           cycleDone: false,
           paused: false,
+          // 지난 사이클의 리버스 상태를 물려받지 않는다
+          mode: 'normal',
+          reverseFirstSold: false,
+          modePrompt: null,
           lastBuyDecisionUsDate: null,
           lastSellDecisionUsDate: null,
+          ...skipToday,
         },
       );
       await m.getRepository(LaofusEvent).save({
@@ -567,6 +587,7 @@ export class LaofusOpsService {
     const pv = check.preview as { cycleNo: number; amount: number; principalAfter: number };
     const cycle = await this.cycleRepo.findOne({ where: { symbol: SYMBOL, cycleNo: pv.cycleNo } });
     if (!cycle) throw new BadRequestException('이어갈 사이클이 없어요.');
+    const skipToday = await this.skipTodayPatch();
     await this.ds.transaction(async (m) => {
       await m.getRepository(LaofusCycle).update(cycle.id, {
         endDate: null,
@@ -574,12 +595,16 @@ export class LaofusOpsService {
         profitPct: null,
         principal: String(pv.principalAfter),
       });
-      await m
-        .getRepository(LaofusEngineState)
-        .update(
-          { symbol: SYMBOL },
-          { cycleDone: false, paused: false, cash: String(pv.amount), principal: String(pv.principalAfter) },
-        );
+      await m.getRepository(LaofusEngineState).update(
+        { symbol: SYMBOL },
+        {
+          cycleDone: false,
+          paused: false,
+          cash: String(pv.amount),
+          principal: String(pv.principalAfter),
+          ...skipToday,
+        },
+      );
       await m.getRepository(LaofusEvent).save({
         level: 'info',
         source: 'engine',
@@ -670,6 +695,26 @@ export class LaofusOpsService {
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
       .slice(0, n)
       .map((c) => Number(c.closePrice));
+  }
+
+  /**
+   * 재개·새 사이클·이어가기는 화면에 안내한 다음 예약 실행부터 주문한다. 오늘 접수 시각이 이미 지났으면
+   * 놓친 접수로 보고 바로 주문하지 않게 오늘 장을 접수한 것으로 표시한다([지금 실행]은 그래도 된다).
+   */
+  private async skipTodayPatch(): Promise<Partial<LaofusEngineState>> {
+    const usDate = await this.engine.currentOrderDate();
+    const next = this.nextRunAt();
+    if (!usDate || (next && kstDate(new Date(next)) === usDate)) return {};
+    return { lastBuyDecisionUsDate: usDate, lastSellDecisionUsDate: usDate };
+  }
+
+  /** 모드 확인은 기다리느라 놓친 오늘 주문을 바로 이어서 낸다 — 그 시각과 다음 예약 실행 중 이른 쪽 */
+  private async nextRunAfterConfirm(state: LaofusEngineState): Promise<string | null> {
+    const next = this.nextRunAt();
+    const usDate = await this.engine.currentOrderDate();
+    if (!usDate || state.lastBuyDecisionUsDate === usDate) return next;
+    const catchUp = this.scheduler.getNextCatchUp();
+    return next && next < catchUp ? next : catchUp;
   }
 
   private nextRunAt(): string | null {

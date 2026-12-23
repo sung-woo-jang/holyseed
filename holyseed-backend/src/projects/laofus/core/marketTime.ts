@@ -90,3 +90,22 @@ export function activeRegularSession(cal: UsMarketCalendar, now: Date = new Date
   }
   return { active: false, usDate: null };
 }
+
+/**
+ * 지금 내는 주문이 들어갈 미국 거래일 — 정규장 중이면 그 장, 아니면 오늘(KST) 밤에 열릴 장. 휴장이면 null.
+ * KST 자정이 지나면 캘린더의 today가 다음 장을 가리키므로, 장중에는 반드시 열려 있는 장을 써야 한다.
+ */
+export function orderUsDate(cal: UsMarketCalendar, now: Date = new Date()): string | null {
+  const open = activeRegularSession(cal, now);
+  if (open.active) return open.usDate;
+  return cal.today.regularMarket ? cal.today.date : null;
+}
+
+/** 가장 최근에 끝난 정규장의 미국 날짜 */
+export function lastClosedUsDate(cal: UsMarketCalendar, now: Date = new Date()): string | null {
+  const done = [cal.previousBusinessDay, cal.today, cal.nextBusinessDay]
+    .filter((d) => d?.regularMarket && new Date(d.regularMarket.endTime).getTime() <= now.getTime())
+    .map((d) => d.date)
+    .sort();
+  return done[done.length - 1] ?? null;
+}

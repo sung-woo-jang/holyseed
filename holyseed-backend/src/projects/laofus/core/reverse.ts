@@ -118,7 +118,9 @@ export function computeReverseLegs(
   const buy: ReverseBuyLeg[] = [];
   const amount = round2(s.cash * REVERSE_BUY_FRACTION);
   const buyStar = round2(opts.star - 0.01);
-  const starQty = buyStar > 0 ? Math.floor(amount / buyStar) : 0;
+  // 큰수 매수 — 별지점이 현재가 +20%보다 비싸면 그 위 단의 수량까지 합쳐 건다(주문가는 엔진이 capBuyPrice로 낮춘다)
+  const effectivePrice = Math.min(buyStar, round2(opts.refPrice * (1 + DEVIATION)));
+  const starQty = effectivePrice > 0 ? Math.floor(amount / effectivePrice) : 0;
   // 쿼터매수 금액으로 별지점에서 1주도 못 사면 매수하지 않는다(최소 1주 강행 없음 — 잔금이 바닥난 리버스에서 넘쳐 사지 않게)
   if (starQty >= 1) {
     buy.push({ price: buyStar, quantity: starQty, kind: '리버스매수' });

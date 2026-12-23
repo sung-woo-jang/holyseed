@@ -565,8 +565,8 @@ function confirmDesc(action: OpsAction, p: OpsPreviewDto | undefined): string | 
       return `${v.cycleNo}차 종료 기록을 지우고 잔금 ${usd(num(v.amount))}을 다시 넣어요. 다음 예약 실행부터 실제 주문이 나가요.`;
     case 'mode-confirm':
       return v.prompt === 'exit-reverse'
-        ? '다음 예약 실행부터 일반모드 주문을 내요.'
-        : `다음 예약 실행에 ${num(v.firstSellQty)}주 첫매도 주문이 나가요.`;
+        ? '화면에 적힌 다음 실행 시각부터 일반모드 주문을 내요.'
+        : `화면에 적힌 다음 실행 시각에 ${num(v.firstSellQty)}주 첫매도 주문이 나가요.`;
     case 'end-cycle':
       return `${v.cycleNo}차를 마감하고 라오어 잔금 ${usd(num(v.cash))}을 VR 몫으로 넘겨요. 되돌릴 수 없어요.`;
     case 'pause':

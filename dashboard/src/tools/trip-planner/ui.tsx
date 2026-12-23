@@ -13,7 +13,7 @@ export const Icon = ({ p, n = 14 }: { p: keyof typeof PATH; n?: number }) =>
 export const Thumb = ({ i }: { i: Item }) => {
   const { media } = useTrip()
   return i.videos.length || i.pics.length
-    ? <span className="th" aria-hidden="true"><img src={media(i.no, 'thumb')} alt="" loading="lazy" draggable={false} /></span> : null
+    ? <span className="th" aria-hidden="true"><img src={media(i.no, 'thumb', i.cover)} alt="" loading="lazy" draggable={false} /></span> : null
 }
 
 /** 전화번호: 목록에서는 줄바꿈만 막고, 상세에서는 눌러서 걸 수 있게 */

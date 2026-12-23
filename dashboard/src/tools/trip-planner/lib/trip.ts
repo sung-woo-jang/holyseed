@@ -14,6 +14,8 @@ export interface Item {
   check: string
   videos: string[]
   pics: string[]
+  /** 표지를 바꿀 때마다 올리는 번호. 브라우저에 남은 옛 표지를 쓰지 않게 한다 */
+  cover?: number
 }
 export interface Day {
   iso: string

@@ -18,7 +18,7 @@ html:has(.trip){scroll-behavior:smooth}
 }}
 *{box-sizing:border-box}
 &{min-height:100dvh;-webkit-text-size-adjust:100%;background:var(--bg);color:var(--ink);font:16px/1.55 "Apple SD Gothic Neo","Pretendard","Noto Sans KR","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
-button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;cursor:pointer;text-align:left}
 button:active{transform:scale(.98)}
 :focus-visible{outline:2px solid var(--red);outline-offset:2px;border-radius:6px}
 h1,h2,h3,p,ul{margin:0;padding:0}ul{list-style:none}
@@ -137,7 +137,7 @@ textarea::placeholder{color:var(--mute);opacity:1}
 .line button[aria-pressed=true] i{background:currentColor;border-color:currentColor}
 .line .st[aria-pressed=true] i{background:var(--red);border-color:var(--red)}
 .line hr{border:0;border-top:1px solid var(--line);margin:12px 0}
-.list{columns:2;column-gap:40px}
+.list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:40px;align-items:start}
 .item{break-inside:avoid;border-top:1px solid var(--line);display:grid;grid-template-columns:auto 1fr;gap:16px;width:100%;padding:14px 0;cursor:pointer}
 .item>div:only-child{grid-column:1/-1}
 .item .th{width:72px;height:96px;border-radius:9px}
@@ -150,7 +150,7 @@ textarea::placeholder{color:var(--mute);opacity:1}
 .find input{width:100%;font:inherit;font-size:16px;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:9px;min-height:44px;padding:8px 14px;-webkit-appearance:none;appearance:none}
 .find input::placeholder{color:var(--mute);opacity:1}
 .find input:hover{border-color:var(--mute)}
-.empty{color:var(--mute);padding:28px 0;border-top:1px solid var(--line)}
+.empty{grid-column:1/-1;color:var(--mute);padding:28px 0;border-top:1px solid var(--line)}
 .count{font-size:14px;font-weight:400;color:var(--mute);letter-spacing:0;margin-left:10px}
 .note{border-left:2px solid var(--red);padding-left:12px;margin-top:12px;font-size:15px}
 .item b{font-size:16px;letter-spacing:-.015em}
@@ -202,7 +202,7 @@ dialog[open]{animation:rise .35s var(--ease)}
 #msg.on{opacity:1;transform:translate(-50%,0)}
 textarea{width:100%;height:240px;font:inherit;font-size:14px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
 
-@media (max-width:1000px){.top{grid-template-columns:1fr;gap:28px}.list{columns:1}}
+@media (max-width:1000px){.top{grid-template-columns:1fr;gap:28px}.list{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:860px){
   .wrap{padding:0 16px}
   .top{padding-top:32px;padding-bottom:28px}h1{font-size:40px}

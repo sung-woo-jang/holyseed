@@ -21,7 +21,7 @@ export function Row({ i, state: { plan, mine }, send, onClick, draggable }: RowP
 
 const flat = (s: string) => s.normalize('NFC').toLowerCase().replace(/\s+/g, '')
 
-export default function Candidates({ state, send, openItem }: { state: State; send: (op: Op) => void; openItem: (n: number) => void }) {
+export default function Candidates({ state, send, openItem }: { state: State; send: (op: Op) => void; openItem: (n: number, list: number[]) => void }) {
   const { items, kinds, info: { line, etc, stay } } = useTrip()
   const [region, setRegion] = useState(''), [kind, setKind] = useState(''), [q, setQ] = useState('')
   const { mine } = state, query = flat(q)
@@ -43,7 +43,7 @@ export default function Candidates({ state, send, openItem }: { state: State; se
         <label className="find"><input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="이름, 내 메모, 계정으로 찾기" aria-label="항목 검색" autoComplete="off" enterKeyHint="search" /></label>
         <div className="kinds" role="group" aria-label="종류 선택">{['', '찜', '꼭', ...kinds].map(k => <button key={k} data-kind={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
           {k === '' ? '전체' : k === '찜' ? <><Icon p="heart" />찜 {mine.fav.length}</> : k === '꼭' ? '꼭 가야 할 곳' : k}</button>)}</div>
-        <div className="list">{list.map(i => <Row key={i.no} i={i} state={state} send={send} onClick={() => openItem(i.no)} draggable />)}
+        <div className="list">{list.map(i => <Row key={i.no} i={i} state={state} send={send} onClick={() => openItem(i.no, list.map(x => x.no))} draggable />)}
           {!list.length && <p className="empty">{kind === '찜' && !mine.fav.length ? '아직 찜한 항목이 없습니다. 항목 오른쪽의 하트를 눌러 모아 보세요.' : query ? '찾는 항목이 없습니다. 검색어를 줄이거나 지역·종류를 전체로 바꿔 보세요.' : '이 지역에는 해당하는 항목이 없습니다. 지역이나 종류를 바꿔 보세요.'}</p>}</div>
       </div>
     </div>

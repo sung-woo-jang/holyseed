@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react'
 import { SLOTS, SLOT_TIME, parseSlot, slotKey, useTrip, type Ev } from './lib/trip'
 import { MAX, NOTE_MAX, TITLE_MAX, clean, type Op, type State } from './lib/state'
 import { Row } from './Candidates'
@@ -6,10 +6,10 @@ import { Head, Icon, Must, Tel, join } from './ui'
 
 type Base = { state: State; send: (op: Op) => void; say: (t: string) => void; close: () => void }
 
-export function Modal({ children, close }: { children: ReactNode; close: () => void }) {
+export function Modal({ children, close, className, onKeyDown }: { children: ReactNode; close: () => void; className?: string; onKeyDown?: (e: KeyboardEvent) => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close() }, [])
-  return <dialog id="dlg" ref={ref} aria-labelledby="dt" onCancel={e => { if (e.target === ref.current) { e.preventDefault(); close() } }} onClick={e => { if (e.target === ref.current) close() }}><div className="dlg">{children}</div></dialog>
+  return <dialog id="dlg" ref={ref} className={className} onKeyDown={onKeyDown} aria-labelledby="dt" onCancel={e => { if (e.target === ref.current) { e.preventDefault(); close() } }} onClick={e => { if (e.target === ref.current) close() }}><div className="dlg">{children}</div></dialog>
 }
 
 function Media({ label, children }: { label: string; children: (fail: () => void) => ReactNode }) {
@@ -17,7 +17,42 @@ function Media({ label, children }: { label: string; children: (fail: () => void
   return bad ? <p>{label} 파일을 찾을 수 없습니다. 위의 인스타그램 링크로 보세요.</p> : children(() => setBad(true))
 }
 
-export function ItemDialog({ n, state: { plan, mine }, send, say, close }: Base & { n: number }) {
+/** 항목 상세. list(열 때 목록에 보이던 순서)가 있으면 버튼·좌우 키·밀기로 앞뒤 항목을 본다. */
+export function ItemDialog({ n, list = [], go, ...base }: Base & { n: number; list?: number[]; go: (n: number) => void }) {
+  const { byNo } = useTrip()
+  const from = useRef<[number, number] | null>(null), [dir, setDir] = useState(0)
+  const at = list.indexOf(n), nav = at >= 0 && list.length > 1
+  const move = (s: number) => { const to = nav ? list[at + s] : undefined; if (to !== undefined) { setDir(s); go(to) } }
+  const start = (e: TouchEvent) => {
+    from.current = null
+    const el = e.target as Element, { clientX: x, clientY: y } = e.touches[0]
+    if (e.touches.length > 1 || (visualViewport?.scale ?? 1) > 1.05 || el.closest('textarea:focus,#pv')) return
+    // 화면 가장자리는 브라우저의 뒤로 가기, 영상 아래쪽은 재생 막대가 쓴다
+    if (x < 24 || x > innerWidth - 24 || (el.closest('video') && y > el.getBoundingClientRect().bottom - 72)) return
+    from.current = [x, y]
+  }
+  const end = (e: TouchEvent) => {
+    const f = from.current; from.current = null
+    if (!f) return
+    const dx = e.changedTouches[0].clientX - f[0], dy = e.changedTouches[0].clientY - f[1]
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) move(dx < 0 ? 1 : -1)
+  }
+  const key = (e: KeyboardEvent) => {
+    const s = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+    if (s && !(e.target as Element).closest('textarea,video,#pv')) { e.preventDefault(); move(s) }
+  }
+  return <Modal close={base.close} className="full" onKeyDown={key}>
+    <Head title={byNo(n).name} close={base.close} />
+    <div key={n} className="ib" style={{ '--from': `${dir * 28}px` } as CSSProperties} onTouchStart={start} onTouchEnd={end} onTouchCancel={() => { from.current = null }}><ItemBody n={n} {...base} /></div>
+    {nav && <nav className="pn" aria-label="앞뒤 항목">
+      <button className="btn prev" disabled={at === 0} onClick={() => move(-1)}><Icon p="next" n={16} />이전</button>
+      <span className="num" aria-live="polite">{at + 1} / {list.length}</span>
+      <button className="btn" disabled={at === list.length - 1} onClick={() => move(1)}>다음<Icon p="next" n={16} /></button>
+    </nav>}
+  </Modal>
+}
+
+function ItemBody({ n, state: { plan, mine }, send, say }: Base & { n: number }) {
   const { days, byNo, closed, locked, media } = useTrip()
   const [photo, setPhoto] = useState<number | null>(null)
   const i = byNo(n), ac = i.src.split(',').map(s => s.trim()), fav = mine.fav.includes(n), done = mine.done.includes(n)
@@ -25,29 +60,28 @@ export function ItemDialog({ n, state: { plan, mine }, send, say, close }: Base 
     send(on ? { t: 'unplace', slot: k, no: n } : { t: 'place', slot: k, no: n })
     if (!on && closed(d, n)) say('이날은 휴관이라 갈 수 없습니다')
   }
-  return <Modal close={close}>
-    <Head title={i.name} close={close} />
+  return <>
     <div className="tools">
       <button className="btn" data-fav={n} aria-pressed={fav} onClick={() => send({ t: 'fav', no: n, on: !fav })}><Icon p="heart" n={17} />찜</button>
       <button className="btn" data-done={n} aria-pressed={done} onClick={() => send({ t: 'done', no: n, on: !done })}><Icon p="check" n={16} />완료</button>
     </div>
-    <p className="meta">{join([i.prio === '꼭' && <Must />, i.region, i.kind, i.hours, i.budget])}</p>
-    <p>{i.memo}</p>{i.check && <p className="note"><Tel s={i.check} link /></p>}
-    <label className="lb" htmlFor="mt">내 메모</label>
-    <textarea className="memo" id="mt" defaultValue={mine.memo[n]} maxLength={MAX} rows={2} placeholder="먹고 싶은 메뉴, 살 개수, 예약 시간 등" onChange={e => send({ t: 'memo', no: n, text: e.target.value })} />
-    <p className="sub">일정표에 넣을 칸</p>
+    <div><p className="meta">{join([i.prio === '꼭' && <Must />, i.region, i.kind, i.hours, i.budget])}</p>
+    <p>{i.memo}</p>{i.check && <p className="note"><Tel s={i.check} link /></p>}</div>
+    <div><label className="lb" htmlFor="mt">내 메모</label>
+    <textarea className="memo" id="mt" defaultValue={mine.memo[n]} maxLength={MAX} rows={2} placeholder="먹고 싶은 메뉴, 살 개수, 예약 시간 등" onChange={e => send({ t: 'memo', no: n, text: e.target.value })} /></div>
+    <div><p className="sub">일정표에 넣을 칸</p>
     <div className="pick num"><span />{days.map(D => <span className="c" key={D.d}>{D.d}</span>)}
       {SLOTS.flatMap((S, s) => [<span key={S}>{S}</span>, ...days.map((D, d) => {
         const k = slotKey(d, s), on = !!plan[k]?.includes(n)
         return <button key={k} data-p={k} disabled={locked(d, s)} aria-pressed={on} aria-label={`${D.d} ${S}`} onClick={() => pick(d, k, on)}><Icon p="check" n={16} /></button>
-      })])}</div>
+      })])}</div></div>
     <div className="lk">{i.links.map((l, x) => { const a = ac[x] || ac[0]; return <a key={l} href={l} target="_blank" rel="noopener noreferrer">인스타그램 {/^[\w.]+$/.test(a) ? '@' : ''}{a}</a> })}</div>
     {i.videos.length + i.pics.length > 0 && <div className="media">
       {i.videos.map((v, x) => <Media key={v} label="영상">{fail => <video controls playsInline preload="metadata" src={media(n, 'video', x)} onError={fail} />}</Media>)}
       {i.pics.map((p, x) => <Media key={p} label="사진">{fail => <button onClick={() => setPhoto(x)} aria-label={`${x + 1}번째 사진 크게 보기`}><img loading="lazy" src={media(n, 'photo', x)} alt={`${i.name} ${x + 1}번째 사진`} onError={fail} /></button>}</Media>)}
     </div>}
     {photo !== null && <Photos n={n} first={photo} close={() => setPhoto(null)} />}
-  </Modal>
+  </>
 }
 
 /** 사진 크게 보기: 좌우 키·버튼·밀기로 넘기고, 누르면 확대 */

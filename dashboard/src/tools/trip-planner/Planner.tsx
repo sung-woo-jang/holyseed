@@ -8,7 +8,7 @@ import Candidates from './Candidates'
 import { BackupDialog, CopyDialog, EventDialog, ItemDialog, newEvent, SlotDialog } from './Dialogs'
 import Timetable, { count } from './Timetable'
 
-type Open = { t: 'item'; n: number } | { t: 'slot'; k: string } | { t: 'event'; ev: Ev } | { t: 'backup' } | { t: 'copy'; text: string } | null
+type Open = { t: 'item'; n: number; list?: number[] } | { t: 'slot'; k: string } | { t: 'event'; ev: Ev } | { t: 'backup' } | { t: 'copy'; text: string } | null
 
 const line = (s: string) => s.replace(/\s*\n\s*/g, ', ')
 const toText = ({ days, byNo, locked }: Trip, { plan, mine, events }: State) => days.map((D, d) => `${d + 1}일차 ${D.d} (${D.w})\n` + SLOTS.map((S, s) => {
@@ -36,7 +36,7 @@ export default function Planner({ initial }: { initial: Loaded }) {
   }, [])
   const { trip, state, send, offline } = useSync(initial, useCallback(() => say('저장하지 못한 변경이 있어 서버 내용으로 되돌렸습니다'), [say]))
   const [open, setOpen] = useState<Open>(null)
-  const close = useCallback(() => setOpen(null), []), openItem = useCallback((n: number) => setOpen({ t: 'item', n }), [])
+  const close = useCallback(() => setOpen(null), []), openItem = useCallback((n: number, list?: number[]) => setOpen({ t: 'item', n, list }), [])
   const base = { state, send, say, close }
 
   const copy = async () => {
@@ -70,7 +70,7 @@ export default function Planner({ initial }: { initial: Loaded }) {
       <Timetable state={state} today={today} send={send} openItem={openItem} openSlot={k => setOpen({ t: 'slot', k })} openEvent={openEvent} />
     </section>
     <Candidates state={state} send={send} openItem={openItem} />
-    {open?.t === 'item' && <ItemDialog key={open.n} n={open.n} {...base} />}
+    {open?.t === 'item' && <ItemDialog n={open.n} list={open.list} go={n => openItem(n, open.list)} {...base} />}
     {open?.t === 'slot' && <SlotDialog k={open.k} {...base} addEvent={openEvent} />}
     {open?.t === 'event' && <EventDialog key={open.ev.id} ev={open.ev} {...base} />}
     {open?.t === 'backup' && <BackupDialog {...base} today={today} />}

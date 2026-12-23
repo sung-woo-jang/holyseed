@@ -47,6 +47,12 @@ function round4(v: number): number {
   return Math.round(v * 1e4) / 1e4;
 }
 
+/** 토스는 주문가를 $1 이상이면 소수 둘째, 미만이면 넷째 자리에서 버린다 — 평단(넷째 자리까지)에 거는 매수가 실제로는 이 값으로 걸린다 */
+function truncatePrice(v: number): number {
+  const unit = v >= 1 ? 100 : 1e4;
+  return Math.floor(v * unit + 1e-6) / unit;
+}
+
 export function forecastSource(
   status: StatusDto,
   soxl: LiveSymbolDto | undefined,
@@ -87,7 +93,7 @@ export function forecastSource(
       side: 'BUY' as const,
       kind: l.ladder ? '분할' : l.halfStep ? '절반' : '전액',
       quantity: l.quantity,
-      price: Math.min(upper, round2(l.price)),
+      price: truncatePrice(Math.min(upper, l.price)),
       tAfter: null,
     })),
     ...computeSellLocLegs(s).map((l, i) => ({ id: `s${i}`, side: 'SELL' as const, kind: l.kind, quantity: l.quantity, price: l.price, tAfter: null })),
@@ -126,7 +132,10 @@ export function simulateClose(s: ImuState, orders: ForecastOrder[], close: numbe
   let buyAmount = 0;
   let sellQty = 0;
   let sellAmount = 0;
-  const fills = orders.map((order) => {
+  // 엔진은 장중에 체결되는 전량매도를 먼저, 나머지는 접수 순서대로 반영한다(core/engine.ts sortForReconcile)
+  const isFull = (o: ForecastOrder) => o.kind === '전량매도';
+  const results = new Map<ForecastOrder, { filled: boolean; fillPrice: number }>();
+  for (const order of [...orders.filter(isFull), ...orders.filter((o) => !isFull(o))]) {
     const filled = order.price === null || (order.side === 'BUY' ? close <= order.price : close >= order.price);
     const fillPrice = order.kind === '전량매도' && order.price !== null ? order.price : close;
     if (filled) {
@@ -144,12 +153,14 @@ export function simulateClose(s: ImuState, orders: ForecastOrder[], close: numbe
         sellQty += order.quantity;
         sellAmount = round2(sellAmount + amount);
       }
-      T = tAfterFill(order, T);
+      // 팔고 1주 미만 자투리만 남으면 팔 물량이 없어 T는 0(core/engine.ts applyFill)
+      T = order.side === 'SELL' && quantity < 1 ? 0 : tAfterFill(order, T);
     }
-    return { order, filled, fillPrice };
-  });
+    results.set(order, { filled, fillPrice });
+  }
+  const fills = orders.map((order) => ({ order, ...results.get(order)! }));
   const cycleDone = sellQty > 0 && quantity <= 0.000001;
-  return { fills, buyQty, buyAmount, sellQty, sellAmount, after: { ...s, T: cycleDone ? 0 : T, quantity, avgPrice, cash }, cycleDone };
+  return { fills, buyQty, buyAmount, sellQty, sellAmount, after: { ...s, T, quantity, avgPrice, cash }, cycleDone };
 }
 
 /** 체결 결과가 달라지는 종가 구간 — 높은 가격부터 */

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type ReactNode, type TouchEvent } from 'react'
 import { SLOTS, SLOT_TIME, parseSlot, slotKey, useTrip, type Ev } from './lib/trip'
 import { MAX, NOTE_MAX, TITLE_MAX, clean, type Op, type State } from './lib/state'
 import { Row } from './Candidates'
@@ -6,10 +6,10 @@ import { Head, Icon, Must, Tel, join } from './ui'
 
 type Base = { state: State; send: (op: Op) => void; say: (t: string) => void; close: () => void }
 
-export function Modal({ children, close, className, onKeyDown }: { children: ReactNode; close: () => void; className?: string; onKeyDown?: (e: KeyboardEvent) => void }) {
+export function Modal({ children, close, className }: { children: ReactNode; close: () => void; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close() }, [])
-  return <dialog id="dlg" ref={ref} className={className} onKeyDown={onKeyDown} aria-labelledby="dt" onCancel={e => { if (e.target === ref.current) { e.preventDefault(); close() } }} onClick={e => { if (e.target === ref.current) close() }}><div className="dlg">{children}</div></dialog>
+  return <dialog id="dlg" ref={ref} className={className} aria-labelledby="dt" onCancel={e => { if (e.target === ref.current) { e.preventDefault(); close() } }} onClick={e => { if (e.target === ref.current) close() }}><div className="dlg">{children}</div></dialog>
 }
 
 function Media({ label, children }: { label: string; children: (fail: () => void) => ReactNode }) {
@@ -17,12 +17,12 @@ function Media({ label, children }: { label: string; children: (fail: () => void
   return bad ? <p>{label} 파일을 찾을 수 없습니다. 위의 인스타그램 링크로 보세요.</p> : children(() => setBad(true))
 }
 
-/** 항목 상세. list(열 때 목록에 보이던 순서)가 있으면 버튼·좌우 키·밀기로 앞뒤 항목을 본다. */
+/** 항목 상세. list(열 때 목록에 보이던 순서)가 있으면 좌우 키·밀기로 앞뒤 항목을 본다. */
 export function ItemDialog({ n, list = [], go, ...base }: Base & { n: number; list?: number[]; go: (n: number) => void }) {
   const { byNo } = useTrip()
   const from = useRef<[number, number] | null>(null), [dir, setDir] = useState(0)
-  const at = list.indexOf(n), nav = at >= 0 && list.length > 1
-  const move = (s: number) => { const to = nav ? list[at + s] : undefined; if (to !== undefined) { setDir(s); go(to) } }
+  const at = list.indexOf(n)
+  const move = (s: number) => { const to = at < 0 ? undefined : list[at + s]; if (to !== undefined) { setDir(s); go(to) } }
   const start = (e: TouchEvent) => {
     from.current = null
     const el = e.target as Element, { clientX: x, clientY: y } = e.touches[0]
@@ -37,18 +37,18 @@ export function ItemDialog({ n, list = [], go, ...base }: Base & { n: number; li
     const dx = e.changedTouches[0].clientX - f[0], dy = e.changedTouches[0].clientY - f[1]
     if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) move(dx < 0 ? 1 : -1)
   }
-  const key = (e: KeyboardEvent) => {
-    const s = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-    if (s && !(e.target as Element).closest('textarea,video,#pv')) { e.preventDefault(); move(s) }
-  }
-  return <Modal close={base.close} className="full" onKeyDown={key}>
+  // 넘기면 초점이 사라질 수 있어 대화상자가 아니라 창에서 받는다
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const s = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+      if (s && !document.querySelector('.trip textarea:focus,#pv')) { e.preventDefault(); move(s) }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+  return <Modal close={base.close} className="full">
     <Head title={byNo(n).name} close={base.close} />
     <div key={n} className="ib" style={{ '--from': `${dir * 28}px` } as CSSProperties} onTouchStart={start} onTouchEnd={end} onTouchCancel={() => { from.current = null }}><ItemBody n={n} {...base} /></div>
-    {nav && <nav className="pn" aria-label="앞뒤 항목">
-      <button className="btn prev" disabled={at === 0} onClick={() => move(-1)}><Icon p="next" n={16} />이전</button>
-      <span className="num" aria-live="polite">{at + 1} / {list.length}</span>
-      <button className="btn" disabled={at === list.length - 1} onClick={() => move(1)}>다음<Icon p="next" n={16} /></button>
-    </nav>}
   </Modal>
 }
 

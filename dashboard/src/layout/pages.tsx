@@ -23,6 +23,7 @@ export function ToolPage() {
   const tool = findTool(id)
   if (!tool) return <p>없는 도구예요.</p>
   const Component = tool.component
+  if (tool.full) return <Component />
   return (
     <>
       <h1>

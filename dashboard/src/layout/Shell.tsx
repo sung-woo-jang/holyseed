@@ -1,9 +1,11 @@
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet, useParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
-import { TOOLS } from '@/tools/registry'
+import { findTool, TOOLS } from '@/tools/registry'
 
 export default function Shell() {
   const { me, logout } = useAuth()
+  const { id = '' } = useParams()
+  if (findTool(id)?.full) return <Outlet />
   return (
     <div className="shell">
       <aside className="side">

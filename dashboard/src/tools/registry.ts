@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import youtubeDownload from './youtube-download'
 import imageResize from './image-resize'
 import pdfToImage from './pdf-to-image'
+import tripPlanner from './trip-planner'
 
 /**
  * 잡기능(도구) 등록부.
@@ -14,8 +15,10 @@ export interface Tool {
   description: string
   icon: string
   component: ComponentType
+  /** 옆 메뉴와 제목 없이 화면 전체를 쓴다 (돌아가는 링크는 도구가 직접 넣는다) */
+  full?: boolean
 }
 
-export const TOOLS: Tool[] = [youtubeDownload, imageResize, pdfToImage]
+export const TOOLS: Tool[] = [youtubeDownload, imageResize, pdfToImage, tripPlanner]
 
 export const findTool = (id: string) => TOOLS.find((t) => t.id === id)

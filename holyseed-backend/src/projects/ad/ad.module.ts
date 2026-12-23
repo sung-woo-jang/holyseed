@@ -20,6 +20,7 @@ import { SpacexModule } from './modules/spacex/spacex.module';
 import { SiteMemoModule } from './modules/site-memo/site-memo.module';
 import { InvestDiaryModule } from './modules/invest-diary/invest-diary.module';
 import { YtdlModule } from './modules/ytdl/ytdl.module';
+import { TripModule } from './modules/trip/trip.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { YtdlModule } from './modules/ytdl/ytdl.module';
     SiteMemoModule,
     InvestDiaryModule,
     YtdlModule,
+    TripModule,
   ],
 })
 export class AdModule {}

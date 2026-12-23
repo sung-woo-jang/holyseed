@@ -23,6 +23,7 @@ holyseed/
 - 잡기능 추가: `src/tools/<이름>/index.tsx`에서 `Tool`을 default export하고 `src/tools/registry.ts`의 `TOOLS`에 한 줄 추가.
 - 배포: `deploy-dashboard.yml`이 `npm ci && npm run build`, nginx가 `dashboard/dist`를 직접 서빙하고 `/api`는 8000으로 보낸다. VR·라오어(8001)를 쓰는 도구를 넣으려면 nginx에 `/api/ad/vr`·`/api/laofus` → 8001 location을 추가해야 한다.
 - 유튜브 받기 도구: 백엔드 `ad/modules/ytdl/`이 `/opt/homebrew/bin`의 `yt-dlp`·`ffmpeg`를 실행한다(`/usr/local` brew는 Intel용이라 쓰지 않는다). 받은 파일은 `~/ytdl-downloads/`에 1시간 보관. 유튜브 변경으로 깨지면 `/opt/homebrew/bin/brew upgrade yt-dlp`.
+- 여행 일정표 도구(`tools/trip-planner`, 백엔드 `ad/modules/trip/`): 이 저장소는 공개라 여행 내용(날짜·숙소·항공·항목·사진·영상)을 커밋하지 않는다. 내용은 `~/trip-planner/current`(지금 여행 폴더를 가리키는 링크, `TRIP_DIR`로 변경)의 `trip.json`·`items.json`·`order.json`과 `thumbs/`·`photos/`·`videos/`에서 읽고, 파일이 바뀌면 재시작 없이 반영된다. 배치·찜·메모·일정은 DB `ad.trip_states`. 상태 규칙은 화면 `lib/state.ts`와 백엔드 `trip-state.ts`에 같은 내용으로 있으니 함께 고친다. 항목 번호 `no`는 저장된 기록과 이어지므로 바꾸지 않는다.
 
 ## ad-native
 - Expo(managed). 4탭(홈/자산/거래장부/더보기). 같은 코드를 웹으로 익스포트해 `ad.holyseed.p-e.kr`도 서빙한다.

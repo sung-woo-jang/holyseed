@@ -38,6 +38,7 @@ interface Envelope<T> {
 
 let refreshing: Promise<boolean> | null = null
 
+/** 다시 로그인해야 하면 false. 연결이나 서버 문제면 오류를 그대로 던져 로그아웃으로 오해하지 않게 한다. */
 async function tryRefresh(): Promise<boolean> {
   const refreshToken = tokens.refresh
   if (!refreshToken) return false
@@ -48,12 +49,11 @@ async function tryRefresh(): Promise<boolean> {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken }),
       })
+      if (res.status >= 500 || res.status === 429) throw new ApiError(`서버에 문제가 있어요 (${res.status})`, res.status)
       if (!res.ok) return false
       const body = (await res.json()) as Envelope<{ accessToken: string; refreshToken: string }>
       tokens.set(body.data.accessToken, body.data.refreshToken)
       return true
-    } catch {
-      return false
     } finally {
       setTimeout(() => (refreshing = null), 0)
     }

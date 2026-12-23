@@ -5,8 +5,18 @@ import Shell from '@/layout/Shell'
 import { Denied, Home, ToolPage } from '@/layout/pages'
 
 function Gate() {
-  const { me, loading, logout } = useAuth()
+  const { me, loading, offline, retry, logout } = useAuth()
   if (loading) return <main className="center">불러오는 중…</main>
+  if (offline) {
+    return (
+      <main className="center">
+        <div className="card login">
+          <p>서버에 연결되지 않아요.</p>
+          <button onClick={retry}>다시 시도</button>
+        </div>
+      </main>
+    )
+  }
   if (!me) return <LoginPage />
   if (!me.isOwner) return <Denied onLogout={logout} />
   return (

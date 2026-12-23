@@ -17,9 +17,9 @@
 위험한 변경: 엔티티 수정(`synchronize: true`라 곧 운영 DB 변경), 라오어·VR 주문 로직, 인증·`@OwnerOnly`, nginx·pm2·배포 설정, 재현이 어려운 버그(먼저 재현하거나 실패하는 테스트를 만든다).
 
 확인 명령(각 폴더 안에서 실행):
-- `holyseed-backend`: `npm run typecheck`, `npm run lint`, 관련 테스트 `NODE_PATH=../node_modules/jest/node_modules npx jest --findRelatedTests <파일>`, 전체는 뒤의 옵션 없이 `npx jest`(약 1분). `NODE_PATH`를 빼면 `jest-util` 오류로 죽는다.
+- `holyseed-backend`: `npm run typecheck`, `npm run lint`, 관련 테스트 `NODE_PATH=../node_modules/jest/node_modules npx jest --findRelatedTests <파일>`, 전체는 뒤의 옵션 없이 `npx jest`(약 5초). jest는 타입을 검사하지 않으므로 typecheck를 함께 돌린다. `NODE_PATH`를 빼면 `jest-util` 오류로 죽는다.
 - `dashboard`: `npm run typecheck`. 시험 빌드는 `npx vite build --outDir <임시 폴더>`로 한다. `npm run build`는 운영 중인 `dist`를 바로 바꾼다. 화면은 임시 빌드와 가짜 API를 헤드리스 Chrome으로 본다.
-- `ad-native`: `npm run typecheck`(테스트 없음).
+- `ad-native`: `npm run typecheck`. `src/lib/laofus-*.ts`를 고치면 `holyseed-backend`에서 `npx jest app-parity`(앱 계산이 엔진과 같은지)도 돌린다. 앱만 푸시하면 CI는 이 테스트를 돌리지 않는다.
 - `wedding-front`: `npm run typecheck`. `npm run lint`는 기존 오류가 1,200개라 판단 기준으로 쓰지 않는다.
 - GitHub CI는 `holyseed-backend`와 `packages/*`만 검사한다. 나머지는 위 명령이 유일한 검사다.
 - 배포: `gh run list -c <커밋>`이 success인지 보고, 백엔드면 `curl localhost:8000/health`와 `curl localhost:8001/health`가 200인지 본다. 백엔드 푸시는 8001도 다시 띄우므로 주문 시각(KST 겨울 10:00·23:40, 여름 09:00·22:40) 앞뒤는 피한다.

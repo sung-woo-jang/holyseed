@@ -32,7 +32,6 @@ export const OPS_ACTIONS = [
   'resume',
   'run',
   'mode-confirm',
-  'mode-cancel',
 ] as const;
 export type OpsAction = (typeof OPS_ACTIONS)[number];
 export type OpsPhase = 'running' | 'paused' | 'waiting';
@@ -172,7 +171,6 @@ export class LaofusOpsService {
       'reopen-cycle': ['waiting'],
       'end-cycle': ['running', 'paused'],
       'mode-confirm': ['running', 'paused'],
-      'mode-cancel': ['running', 'paused'],
       pause: ['running'],
       resume: ['paused'],
       run: ['running'],
@@ -297,27 +295,6 @@ export class LaofusOpsService {
         firstSellQty: Math.floor(qty / 10),
         nextBuyAmount: t < 20 ? round2(cash / (20 - t)) : null,
         nextRunAt: await this.nextRunAfterConfirm(state),
-      });
-    }
-
-    if (action === 'mode-cancel') {
-      const cancelable = state.mode === 'reverse' && !state.reverseFirstSold;
-      checks.push({
-        key: 'notSold',
-        ok: cancelable,
-        label: '첫매도 체결 전',
-        detail:
-          state.mode !== 'reverse' ? '리버스모드가 아님' : cancelable ? '되돌릴 수 있음' : '이미 체결돼 되돌릴 수 없음',
-      });
-      // 계좌와 기록이 다르면 첫매도가 이미 체결됐는데 회수 전일 수 있다
-      checks.push(await this.holdingCheck(state));
-      checks.push(this.liveCheck());
-      const orders = await this.firstSellOrders();
-      Object.assign(preview, {
-        orderCount: orders.length,
-        orderQty: orders.reduce((a, o) => a + Number(o.requestQuantity), 0),
-        t: Number(state.t),
-        quantity: Number(state.quantity),
       });
     }
 
@@ -488,8 +465,6 @@ export class LaofusOpsService {
           return await this.doReopenCycle(check);
         case 'mode-confirm':
           return await this.doModeConfirm();
-        case 'mode-cancel':
-          return await this.doModeCancel();
       }
     } finally {
       this.busy = false;
@@ -653,56 +628,6 @@ export class LaofusOpsService {
       return { message: '일반모드로 돌아왔어요' };
     }
     throw new BadRequestException('확인할 모드 전환이 없어요.');
-  }
-
-  private firstSellOrders(): Promise<LaofusPendingOrder[]> {
-    return this.pendingRepo.find({ where: { symbol: SYMBOL, status: 'PENDING', kind: '리버스첫매도' } });
-  }
-
-  /**
-   * 리버스 전환 취소 — 첫매도가 체결되기 전에만. 걸린 첫매도를 토스에서 취소하고 전환 확인 대기로 되돌린다.
-   * 상태를 먼저 되돌려야 취소된 주문을 엔진이 다시 걸지 않는다(replaceCanceledOrders는 확인 대기 중이면 멈춘다).
-   */
-  private async doModeCancel() {
-    const orders = await this.firstSellOrders();
-    await this.stateRepo.update({ symbol: SYMBOL }, { mode: 'normal', modePrompt: 'enter-reverse' });
-    for (const o of orders) {
-      let failure = '';
-      try {
-        await this.toss.cancelOrder(o.orderId);
-      } catch (e) {
-        failure = e instanceof Error ? e.message : String(e);
-      }
-      const result = await this.waitCanceled(o.orderId);
-      if (result === 'canceled') {
-        await this.pendingRepo.update({ id: o.id }, { status: 'FAILED' });
-        continue;
-      }
-      if (result === 'filled' || failure) {
-        await this.stateRepo.update({ symbol: SYMBOL }, { mode: 'reverse', modePrompt: null });
-        const why = result === 'filled' ? '첫매도가 이미 체결됨' : failure;
-        await this.appEvent('warn', `[앱] 리버스모드 전환 취소 실패 — ${why}. 리버스모드 유지`);
-        throw new BadRequestException(`전환을 취소하지 못했어요: ${why}`);
-      }
-      // 취소 요청은 받아들여졌지만 결과가 늦는 경우 — 원장은 다음 체결 회수가 정리한다
-      await this.appEvent('warn', `[앱] 첫매도 취소 요청함, 결과 확인 전 — 토스에서 확인 필요 (${o.orderId})`);
-    }
-    await this.appEvent('info', `[앱] 리버스모드 전환 취소 — 첫매도 ${orders.length}건 취소, 전환 확인 대기로 되돌림`);
-    return { message: '리버스모드 전환을 취소했어요' };
-  }
-
-  private async waitCanceled(orderId: string): Promise<'canceled' | 'filled' | 'unknown'> {
-    for (let i = 0; i < 5; i++) {
-      if (i > 0) await new Promise((r) => setTimeout(r, 1000));
-      try {
-        const order = await this.toss.getOrder(orderId);
-        if (Number(order.execution.filledQuantity) > 0) return 'filled';
-        if (['CANCELED', 'REJECTED'].includes(order.status)) return 'canceled';
-      } catch (e) {
-        this.logger.warn(`취소 확인 조회 실패: ${e instanceof Error ? e.message : e}`);
-      }
-    }
-    return 'unknown';
   }
 
   private async doRun() {

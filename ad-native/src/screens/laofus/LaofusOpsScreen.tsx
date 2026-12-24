@@ -40,7 +40,6 @@ const ACTIONS: ActionDef[] = [
   { action: 'start-cycle', title: '새 사이클 시작', desc: '원금 입력 → 계좌 점검 → 시작', allowed: ['waiting'] },
   { action: 'pause', title: '일시정지', desc: '체결 회수만 하고 새 주문은 내지 않아요', allowed: ['running'] },
   { action: 'resume', title: '재개', desc: '점검 후 다음 실행부터 다시 주문해요', allowed: ['paused'] },
-  { action: 'mode-cancel', title: '리버스모드 전환 취소', desc: '첫매도 주문을 취소하고 전환 전으로 되돌려요', allowed: ['running', 'paused'] },
   { action: 'end-cycle', title: '사이클 종료', desc: '잔금을 VR 몫으로 넘기고 기록을 마감해요', allowed: ['running', 'paused'] },
   { action: 'run', title: '지금 실행 (실주문)', desc: '미리보기 주문을 확인하고 바로 접수해요', allowed: ['running'], danger: true },
 ];
@@ -82,11 +81,10 @@ export default function LaofusOpsScreen() {
   const o = q.data;
   const st = o.state;
   // 지금 상태에서 가장 먼저 할 작업 하나만 파란 버튼으로 강조
-  const isShown = (a: ActionDef) =>
-    a.action === 'mode-confirm' ? !!st.modePrompt : a.action === 'mode-cancel' ? st.mode === 'reverse' && !st.reverseFirstSold : true;
-  const isEnabled = (a: ActionDef) => a.allowed.includes(o.phase) && isShown(a);
+  const isEnabled = (a: ActionDef) =>
+    a.allowed.includes(o.phase) && (a.action !== 'mode-confirm' || !!st.modePrompt);
   const primaryAction = ACTIONS.find(isEnabled)?.action;
-  const actions = ACTIONS.filter(isShown);
+  const actions = ACTIONS.filter((a) => a.action !== 'mode-confirm' || !!st.modePrompt);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -438,17 +436,6 @@ function PreviewBody({ def, p }: { def: ActionDef; p: OpsPreviewDto }) {
     );
   }
 
-  if (def.action === 'mode-cancel') {
-    return (
-      <View style={box}>
-        <Text style={[styles.boxTitle, { color: theme.text }]}>취소하면</Text>
-        <Text style={[styles.boxText, { color: theme.text }]}>
-          {`· ${num(v.orderCount) ? `걸려 있는 첫매도 ${num(v.orderQty)}주 주문을 토스에서 취소` : '걸려 있는 첫매도 주문 없음'}\n· 일반모드로 돌아가 전환 확인 대기 상태가 돼요\n· T ${num(v.t)} · ${num(v.quantity)}주 그대로\n· 다시 전환을 확인할 때까지 매수·매도 주문이 모두 멈춰요`}
-        </Text>
-      </View>
-    );
-  }
-
   if (def.action === 'end-cycle') {
     const profit = num(v.profit);
     if (profit === null) return null;
@@ -541,8 +528,6 @@ function ctaLabel(action: OpsAction, p: OpsPreviewDto | undefined): string {
       return `${p?.preview.cycleNo ?? ''}차 이어가기`;
     case 'mode-confirm':
       return p?.preview.prompt === 'exit-reverse' ? '일반모드로 복귀' : '리버스모드로 전환';
-    case 'mode-cancel':
-      return '전환 취소하기';
     case 'pause':
       return '일시정지';
     case 'resume':
@@ -562,8 +547,6 @@ function confirmTitle(action: OpsAction, p?: OpsPreviewDto): string {
       return '사이클을 이어갈까요?';
     case 'mode-confirm':
       return p?.preview.prompt === 'exit-reverse' ? '일반모드로 돌아갈까요?' : '리버스모드로 전환할까요?';
-    case 'mode-cancel':
-      return '리버스모드 전환을 취소할까요?';
     case 'pause':
       return '일시정지할까요?';
     case 'resume':
@@ -584,8 +567,6 @@ function confirmDesc(action: OpsAction, p: OpsPreviewDto | undefined): string | 
       return v.prompt === 'exit-reverse'
         ? '화면에 적힌 다음 실행 시각부터 일반모드 주문을 내요.'
         : `화면에 적힌 다음 실행 시각에 ${num(v.firstSellQty)}주 첫매도 주문이 나가요.`;
-    case 'mode-cancel':
-      return '첫매도 주문을 취소하고 전환 전으로 되돌려요. 다시 확인할 때까지 새 주문은 나가지 않아요.';
     case 'end-cycle':
       return `${v.cycleNo}차를 마감하고 라오어 잔금 ${usd(num(v.cash))}을 VR 몫으로 넘겨요. 되돌릴 수 없어요.`;
     case 'pause':

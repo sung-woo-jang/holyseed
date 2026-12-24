@@ -262,7 +262,7 @@ export interface LedgerSummaryDto {
   counts: { records: number; pending: number; pendingAmt: number; firstDate: string | null; lastDate: string | null; unquoted: number };
 }
 
-export type OpsAction = 'start-cycle' | 'reopen-cycle' | 'end-cycle' | 'pause' | 'resume' | 'run' | 'mode-confirm';
+export type OpsAction = 'start-cycle' | 'reopen-cycle' | 'end-cycle' | 'pause' | 'resume' | 'run' | 'mode-confirm' | 'mode-cancel';
 export type OpsPhase = 'running' | 'paused' | 'waiting';
 
 export interface OpsOverviewDto {

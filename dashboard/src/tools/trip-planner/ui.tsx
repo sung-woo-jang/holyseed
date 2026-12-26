@@ -6,6 +6,7 @@ export const PATH = {
   pen: 'M10.5 3.2l2.3 2.3L6 12.3l-3 .7.7-3zM9 4.7L11.3 7',
   heart: 'M8 13.4S2.2 10 2.2 6.1A3 3 0 0 1 8 4.8a3 3 0 0 1 5.8 1.3C13.8 10 8 13.4 8 13.4z',
   bed: 'M2 13V4M2 11h12M14 13V9a2 2 0 0 0-2-2H7v4M4.5 8.2v.1', next: 'M6 3l5 5-5 5',
+  pin: 'M8 14s4.6-4.3 4.6-7.6a4.6 4.6 0 0 0-9.2 0C3.4 9.7 8 14 8 14zM8 8.1V6.3',
 }
 export const Icon = ({ p, n = 14 }: { p: keyof typeof PATH; n?: number }) =>
   <svg width={n} height={n} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATH[p]} /></svg>

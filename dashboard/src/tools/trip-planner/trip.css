@@ -195,6 +195,14 @@ dialog[open]{animation:rise .35s var(--ease)}
 .ib .memo{margin-top:10px;padding:12px 14px}
 .ib .pick{margin:12px 0 0;gap:6px}
 .ib .pick button{height:44px}
+/* 숙소에서 가는 길 */
+#map{width:min(900px,calc(100vw - 32px));height:min(86dvh,860px);overflow:hidden}
+.mp{height:100%;padding:24px 28px 28px;display:grid;grid-template-rows:auto auto minmax(0,1fr)}
+.mp .kinds{align-items:center;margin-bottom:14px}
+.mp .kinds a{color:var(--red);font-size:14px;padding:8px 0;margin-left:auto;text-underline-offset:4px}
+#map .dhd{margin:0 0 10px;padding:0}
+.gm{overflow:hidden;border-radius:12px;background:var(--soft)}
+.gm iframe{display:block;width:100%;height:100%;border:0}
 /* 사진 크게 보기 */
 #pv{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0;background:#0f1613;color:#eef3f1;overflow:hidden}
 #pv[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
@@ -238,6 +246,10 @@ textarea{width:100%;height:240px;font:inherit;font-size:14px;color:inherit;backg
   .dlg{padding:24px 20px calc(28px + env(safe-area-inset-bottom))}
   #dlg.full{height:92dvh;max-height:92dvh}
   .full .dhd{padding:20px 20px 14px}
+  #map{width:100vw;max-width:100vw;height:92dvh;max-height:92dvh;margin:auto 0 0;border-radius:18px 18px 0 0}
+  .mp{padding:20px 20px calc(20px + env(safe-area-inset-bottom))}
+  /* 구글맵은 좁은 화면에서 경로 양끝을 자르므로 크게 그려서 줄인다 */
+  .gm iframe{width:calc(100%/.7);height:calc(100%/.7);transform:scale(.7);transform-origin:0 0}
   .ib{padding:4px 20px calc(28px + env(safe-area-inset-bottom))}
 }
 @media (max-width:400px){.flight{gap:10px}.port b{font-size:22px}.fno{min-width:66px}}

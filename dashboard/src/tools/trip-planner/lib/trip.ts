@@ -16,6 +16,8 @@ export interface Item {
   pics: string[]
   /** 표지를 바꿀 때마다 올리는 번호. 브라우저에 남은 옛 표지를 쓰지 않게 한다 */
   cover?: number
+  /** 구글맵에서 찾을 말(가게 이름이나 주소). 있으면 숙소에서 가는 길을 볼 수 있다 */
+  place?: string
 }
 export interface Day {
   iso: string
@@ -36,7 +38,7 @@ export interface Ev {
 export interface TripInfo {
   title: string
   period: string
-  stay?: { name: string; note: string; label: string }
+  stay?: { name: string; note: string; label: string; place?: string }
   days: Day[]
   /** 항목 번호 → 휴관일 */
   closed?: Record<string, string[]>

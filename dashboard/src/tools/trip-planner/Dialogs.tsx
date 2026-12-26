@@ -26,7 +26,7 @@ export function ItemDialog({ n, list = [], go, ...base }: Base & { n: number; li
   const start = (e: TouchEvent) => {
     from.current = null
     const el = e.target as Element, { clientX: x, clientY: y } = e.touches[0]
-    if (e.touches.length > 1 || (visualViewport?.scale ?? 1) > 1.05 || el.closest('textarea:focus,#pv')) return
+    if (e.touches.length > 1 || (visualViewport?.scale ?? 1) > 1.05 || el.closest('textarea:focus,#pv,#map')) return
     // 화면 가장자리는 브라우저의 뒤로 가기, 영상 아래쪽은 재생 막대가 쓴다
     if (x < 24 || x > innerWidth - 24 || (el.closest('video') && y > el.getBoundingClientRect().bottom - 72)) return
     from.current = [x, y]
@@ -41,7 +41,7 @@ export function ItemDialog({ n, list = [], go, ...base }: Base & { n: number; li
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const s = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-      if (s && !document.querySelector('.trip textarea:focus,#pv')) { e.preventDefault(); move(s) }
+      if (s && !document.querySelector('.trip textarea:focus,#pv,#map')) { e.preventDefault(); move(s) }
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
@@ -53,8 +53,8 @@ export function ItemDialog({ n, list = [], go, ...base }: Base & { n: number; li
 }
 
 function ItemBody({ n, state: { plan, mine }, send, say }: Base & { n: number }) {
-  const { days, byNo, closed, locked, media } = useTrip()
-  const [photo, setPhoto] = useState<number | null>(null)
+  const { days, byNo, closed, locked, media, info: { stay } } = useTrip()
+  const [photo, setPhoto] = useState<number | null>(null), [map, setMap] = useState(false)
   const i = byNo(n), ac = i.src.split(',').map(s => s.trim()), fav = mine.fav.includes(n), done = mine.done.includes(n)
   const pick = (d: number, k: string, on: boolean) => {
     send(on ? { t: 'unplace', slot: k, no: n } : { t: 'place', slot: k, no: n })
@@ -64,6 +64,7 @@ function ItemBody({ n, state: { plan, mine }, send, say }: Base & { n: number })
     <div className="tools">
       <button className="btn" data-fav={n} aria-pressed={fav} onClick={() => send({ t: 'fav', no: n, on: !fav })}><Icon p="heart" n={17} />찜</button>
       <button className="btn" data-done={n} aria-pressed={done} onClick={() => send({ t: 'done', no: n, on: !done })}><Icon p="check" n={16} />완료</button>
+      {stay && i.place && <button className="btn" onClick={() => setMap(true)}><Icon p="pin" n={16} />숙소에서 거리</button>}
     </div>
     <div><p className="meta">{join([i.prio === '꼭' && <Must />, i.region, i.kind, i.hours, i.budget])}</p>
     <p>{i.memo}</p>{i.check && <p className="note"><Tel s={i.check} link /></p>}</div>
@@ -81,7 +82,25 @@ function ItemBody({ n, state: { plan, mine }, send, say }: Base & { n: number })
       {i.pics.map((p, x) => <Media key={p} label="사진">{fail => <button onClick={() => setPhoto(x)} aria-label={`${x + 1}번째 사진 크게 보기`}><img loading="lazy" src={media(n, 'photo', x)} alt={`${i.name} ${x + 1}번째 사진`} onError={fail} /></button>}</Media>)}
     </div>}
     {photo !== null && <Photos n={n} first={photo} close={() => setPhoto(null)} />}
+    {map && stay && i.place && <RouteMap name={i.name} from={stay.place ?? stay.name} to={i.place} close={() => setMap(false)} />}
   </>
+}
+
+const MODES = [['w', 'walking', '도보'], ['r', 'transit', '대중교통']] as const
+
+/** 숙소에서 가는 길. 열쇠가 필요 없는 구글맵 끼워 넣기 주소를 써서 거리와 시간은 지도 안에 나온다. */
+function RouteMap({ name, from, to, close }: { name: string; from: string; to: string; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null), [m, setM] = useState(0)
+  const [flag, travelmode] = MODES[m]
+  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close() }, [])
+  return <dialog id="map" ref={ref} aria-label={`숙소에서 ${name}까지`} onCancel={e => { e.preventDefault(); e.stopPropagation(); close() }} onClick={e => { e.stopPropagation(); if (e.target === ref.current) close() }}>
+    <div className="mp">
+      <div className="dhd"><h3>숙소에서 {name}까지</h3><button className="x" onClick={close} aria-label="닫기"><Icon p="x" n={18} /></button></div>
+      <div className="kinds" role="group" aria-label="이동 방법">{MODES.map(([k, , t], x) => <button key={k} aria-pressed={m === x} onClick={() => setM(x)}>{t}</button>)}
+        <a href={`https://www.google.com/maps/dir/?${new URLSearchParams({ api: '1', origin: from, destination: to, travelmode })}`} target="_blank" rel="noopener noreferrer">구글맵에서 열기</a></div>
+      <div className="gm"><iframe key={flag} title={`숙소에서 ${name}까지 가는 길`} src={`https://maps.google.com/maps?${new URLSearchParams({ saddr: from, daddr: to, dirflg: flag, hl: 'ko', output: 'embed' })}`} /></div>
+    </div>
+  </dialog>
 }
 
 /** 사진 크게 보기: 좌우 키·버튼·밀기로 넘기고, 누르면 확대 */

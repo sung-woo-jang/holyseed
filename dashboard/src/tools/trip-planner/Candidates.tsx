@@ -12,7 +12,7 @@ export function Row({ i, state: { plan, mine }, send, onClick, draggable }: RowP
     <button className="item" data-no={i.no} onClick={onClick} draggable={draggable}
       onDragStart={e => { e.dataTransfer.setData('text/plain', String(i.no)); e.dataTransfer.effectAllowed = 'copyMove' }}>
       <Thumb i={i} /><div><b>{i.name}</b><p>{i.memo}</p>
-        <span className="m">{join([i.prio === '꼭' && <Must />, regionName(i.region), i.kind, i.hours, at.length > 0 && <span className="placed">{at.join(', ')}에 배치</span>])}</span>
+        <span className="m">{join([i.prio === '꼭' && <Must />, regionName(i.region), i.kind, i.hours, i.km !== undefined && `숙소에서 ${i.km}km`, at.length > 0 && <span className="placed">{at.join(', ')}에 배치</span>])}</span>
         {i.check && <span className="ck"><Tel s={i.check} /></span>}{mine.memo[i.no] && <span className="mm">{mine.memo[i.no]}</span>}</div>
     </button>
     <button className={`fav${fav ? ' pop' : ''}`} data-fav={i.no} aria-pressed={fav} aria-label={`${i.name} 찜`} onClick={() => send({ t: 'fav', no: i.no, on: !fav })}><Icon p="heart" n={20} /></button>
@@ -23,11 +23,13 @@ const flat = (s: string) => s.normalize('NFC').toLowerCase().replace(/\s+/g, '')
 
 export default function Candidates({ state, send, openItem }: { state: State; send: (op: Op) => void; openItem: (n: number, list: number[]) => void }) {
   const { items, kinds, info: { line, etc, stay } } = useTrip()
-  const [region, setRegion] = useState(''), [kind, setKind] = useState(''), [q, setQ] = useState('')
+  const [region, setRegion] = useState(''), [kind, setKind] = useState(''), [q, setQ] = useState(''), [near, setNear] = useState(false)
   const { mine } = state, query = flat(q)
   const pool = items.filter(i => (!kind || (kind === '찜' ? mine.fav.includes(i.no) : kind === '꼭' ? i.prio === '꼭' : i.kind === kind))
     && (!query || flat([i.name, i.memo, i.src, i.kind, i.region, i.check, mine.memo[i.no] ?? ''].join('|')).includes(query)))
   const list = pool.filter(i => !region || i.region === region)
+  // 거리를 모르는 항목은 저장순 그대로 뒤에 둔다
+  if (near) list.sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9))
   const stop = (r: string, c = '') => <button key={r} className={c} aria-pressed={region === r} onClick={() => setRegion(r)}><i />{r ? regionName(r) : '전체'}<span>{r ? pool.filter(i => i.region === r).length : pool.length}</span></button>
   return <section className="wrap cand">
     <h2>가고 싶은 곳, 살 것</h2>
@@ -42,7 +44,8 @@ export default function Candidates({ state, send, openItem }: { state: State; se
       <div>
         <label className="find"><input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="이름, 내 메모, 계정으로 찾기" aria-label="항목 검색" autoComplete="off" enterKeyHint="search" /></label>
         <div className="kinds" role="group" aria-label="종류 선택">{['', '찜', '꼭', ...kinds].map(k => <button key={k} data-kind={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
-          {k === '' ? '전체' : k === '찜' ? <><Icon p="heart" />찜 {mine.fav.length}</> : k === '꼭' ? '꼭 가야 할 곳' : k}</button>)}</div>
+          {k === '' ? '전체' : k === '찜' ? <><Icon p="heart" />찜 {mine.fav.length}</> : k === '꼭' ? '꼭 가야 할 곳' : k}</button>)}
+          {items.some(i => i.km !== undefined) && <button aria-pressed={near} onClick={() => setNear(!near)}><Icon p="pin" />숙소에서 가까운 순</button>}</div>
         <div className="list">{list.map(i => <Row key={i.no} i={i} state={state} send={send} onClick={() => openItem(i.no, list.map(x => x.no))} draggable />)}
           {!list.length && <p className="empty">{kind === '찜' && !mine.fav.length ? '아직 찜한 항목이 없습니다. 항목 오른쪽의 하트를 눌러 모아 보세요.' : query ? '찾는 항목이 없습니다. 검색어를 줄이거나 지역·종류를 전체로 바꿔 보세요.' : '이 지역에는 해당하는 항목이 없습니다. 지역이나 종류를 바꿔 보세요.'}</p>}</div>
       </div>

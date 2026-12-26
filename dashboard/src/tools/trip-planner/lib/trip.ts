@@ -18,6 +18,8 @@ export interface Item {
   cover?: number
   /** 구글맵에서 찾을 말(가게 이름이나 주소). 있으면 숙소에서 가는 길을 볼 수 있다 */
   place?: string
+  /** 숙소에서 도보 거리(km) */
+  km?: number
 }
 export interface Day {
   iso: string
